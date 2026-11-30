@@ -25,6 +25,7 @@
 //   work[/jobs|/ideas|/<project>|/job/<id>|/orca/<id>|/resolved/<id>]  the Projects hub or one of its pages (a route)
 //   term/<id>            an agent terminal's "needs you" / "finished" push: the Projects hub (no terminal view yet)
 //   nora[/chat|/call]    Nora: chat, or a call (?id=<call id> to join one that is ringing)
+//   nora/desk            Nora's desk (a route, src/nora/desk): her offers, today, her jobs, memory and nudges
 //   line[/<call id>|/setup]  Nora's phone line (routes, src/line): the call log, one call (live while it's on, its page
 //                        after; ?take=1 takes it over, ?listen=1 starts listening), forwarding setup. The PC's pushes
 //                        and the Live Activity send line/<call id>
@@ -85,6 +86,7 @@ export function routeFor(link: Link): string | null {
     case 'job': return a ? `/work/job/${enc(a)}` : '/work';
     case 'orca': return a ? `/work/orca/${enc(a)}` : '/work';
     case 'term': return '/work';
+    case 'nora': return a?.toLowerCase() === 'desk' ? '/nora/desk' : null;
     case 'line': {
       if (!a) return '/line';
       if (a.toLowerCase() === 'setup') return '/line/setup';

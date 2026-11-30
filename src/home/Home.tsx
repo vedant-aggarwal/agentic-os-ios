@@ -10,6 +10,7 @@ import { Chip, Toast } from '@/capture/parts';
 import { ASPECT_KEYS, ASPECT_NAME, aspectOfArea } from '@/lib/aspects';
 import { DEMO } from '@/lib/demo';
 import { LineEntry } from '@/line/HomeEntry';
+import { DeskEntry } from '@/nora/desk/DeskEntry';
 import { markSeen, nora as noraApi, type FeedItem, type NoraHome } from '@/lib/nora';
 import type { Task } from '@/lib/today';
 import { Ball, useTurn } from '@/nora/Sphere';
@@ -336,6 +337,8 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
         <Header h={d.home} tags={d.tags} />
         {/* Nora's phone line: the call on now and the calls waiting on him (src/line) */}
         <LineEntry />
+        {/* Nora's desk: her offers first, then her jobs, memory and nudges (src/nora/desk) */}
+        <DeskEntry />
 
         <View>
           <View style={st.headRow}>

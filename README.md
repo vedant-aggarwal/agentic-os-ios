@@ -24,3 +24,28 @@ profile from `scripts/ios_signing.py`, and uploads it to TestFlight. It runs on 
 (package files, app config, assets, scripts, the workflow). JS-only changes need no new build.
 
 Build number: 100 + the workflow run number.
+
+## Screen Time and the development build (over the air)
+
+Screen Time (Apple's FamilyControls, DeviceActivity and ManagedSettings) lives in `modules/screen-time` (the app side,
+route `/nora/screen-time` from Nora's desk) and three extensions, `targets/screentime-monitor`, `-shieldconfig` and
+`-shieldaction` (bundle IDs `<app>.ActivityMonitor`, `.ShieldConfig`, `.ShieldAction`). Their shared Swift is
+`modules/screen-time/shared/ScreenTimeCore.swift`: edit it there, then run `node scripts/screentime-sync.js` (CI checks
+that the copies match). The app and the extensions share data through the keychain group `<team>.<app>.shared`; App
+Groups can't be made through the App Store Connect API.
+
+TestFlight needs Apple's Family Controls (Distribution) approval. Until the App Store profiles grant
+`com.apple.developer.family-controls`, `scripts/ios_signing.py setup` writes `SCREEN_TIME=0` and the release build ships
+without the extensions (`app.config.ts`). Once approved, the same code goes through TestFlight with no change.
+
+Before that, `.github/workflows/ios-dev-ota.yml` makes a development-signed Release build for the registered iPhone:
+
+```
+python scripts/ios_signing.py register_devices <devices.json>   # local, with the ASC key env set
+git push ios-build expo-v3:ota                                   # CI: build, sign, upload the encrypted IPA
+python scripts/ota_publish.py                                    # PC: decrypt, manifest, install page via preview
+```
+
+It needs "Family Controls (Development)" turned on for the four App IDs in the developer portal (the API can't), and
+the secrets `DEV_CERT_P12`, `DEV_CERT_PASSWORD` and `OTA_KEY` (local copies in `~/.config/agentic-os/dev-signing`).
+A development build gets APNs sandbox push tokens; the app tells the PC with `env: "sandbox"` on `POST /devices`.

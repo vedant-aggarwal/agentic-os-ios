@@ -78,6 +78,7 @@
       ],
       "./modules/alarms/app.plugin.js",
       "./modules/calls/app.plugin.js",
+      "./modules/screen-time/app.plugin.js",
       [
         "./modules/app-icon/app.plugin.js",
         {

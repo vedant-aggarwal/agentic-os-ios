@@ -26,6 +26,8 @@
 //   term/<id>            an agent terminal's "needs you" / "finished" push: the Projects hub (no terminal view yet)
 //   nora[/chat|/call]    Nora: chat, or a call (?id=<call id> to join one that is ringing)
 //   nora/desk            Nora's desk (a route, src/nora/desk): her offers, today, her jobs, memory and nudges
+//   nora/screentime      Screen Time (a route, src/nora/screentime): feed minutes, Nora's lock, Unlock now. The shield's
+//                        "Nora se poocho" notification opens it
 //   goals                Goals (a route, src/goals): his mission line, goals by horizon with their pace, the life wheel
 //   line[/<call id>|/setup]  Nora's phone line (routes, src/line): the call log, one call (live while it's on, its page
 //                        after; ?take=1 takes it over, ?listen=1 starts listening), forwarding setup. The PC's pushes
@@ -87,7 +89,10 @@ export function routeFor(link: Link): string | null {
     case 'job': return a ? `/work/job/${enc(a)}` : '/work';
     case 'orca': return a ? `/work/orca/${enc(a)}` : '/work';
     case 'term': return '/work';
-    case 'nora': return a?.toLowerCase() === 'desk' ? '/nora/desk' : null;
+    case 'nora': {
+      const p = a?.toLowerCase();
+      return p === 'desk' ? '/nora/desk' : p === 'screentime' || p === 'screen-time' ? '/nora/screen-time' : null;
+    }
     case 'goals': return '/goals';
     case 'line': {
       if (!a) return '/line';

@@ -56,23 +56,27 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 24, cache: npm}
       - run: npm ci --no-audit --no-fund
+      - name: Screen Time core copies match
+        run: node scripts/screentime-sync.js --check
+      - name: Signing certificate and profiles (decides SCREEN_TIME)
+        # Before prebuild: the Screen Time extensions go in only when the App Store profiles grant Family Controls
+        # (Apple's Distribution approval). Until then this build ships without them; no code change once it lands.
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py setup
       - name: Expo prebuild (iOS)
         run: |
           IOS_BUILD_NUMBER=$BUILD_NUMBER npx expo prebuild --platform ios --no-install
           PROJ=$(ls -d ios/*.xcodeproj | grep -v Pods | head -1)
           NAME=$(basename "$PROJ" .xcodeproj)
           echo "APP_NAME=$NAME" >> $GITHUB_ENV
-          echo "Project $NAME"
+          echo "Project $NAME (Screen Time extensions: ${SCREEN_TIME:-1})"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "ios/$NAME/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "ios/$NAME/Info.plist"
       - name: CocoaPods
         working-directory: ios
         run: pod install
-      - name: Signing certificate and profile
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: python3 scripts/ios_signing.py setup
       - name: Manual signing on the app target
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -119,27 +123,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
-          cat > "$RUNNER_TEMP/export.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
-            <key>teamID</key><string>$TEAM</string>
-            <key>signingStyle</key><string>manual</string>
-            <key>signingCertificate</key><string>Apple Distribution</string>
-            <key>provisioningProfiles</key><dict>
-              <key>$BUNDLE_ID</key><string>$PROFILE_APP</string>
-              <key>$BUNDLE_ID.controls</key><string>$PROFILE_EXT</string>
-              <key>$BUNDLE_ID.keyboard</key><string>$PROFILE_KBD</string>
-              <key>$BUNDLE_ID.share</key><string>$PROFILE_SHR</string>
-              <key>$BUNDLE_ID.calldirectory</key><string>$PROFILE_CDX</string>
-              <key>$BUNDLE_ID.notify</key><string>$PROFILE_NSE</string>
-            </dict>
-            <key>uploadSymbols</key><false/>
-            <key>manageAppVersionAndBuildNumber</key><false/>
-          </dict></plist>
-          PLIST
+          python3 scripts/ios_signing.py export_plist app-store-connect "$RUNNER_TEMP/export.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/AgenticOS.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/out" \
             -authenticationKeyPath "$ASC_KEY_PATH" \

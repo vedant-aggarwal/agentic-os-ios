@@ -14,6 +14,7 @@ import '@/lib/log'; // sends phone-side errors to the PC log
 import { missingNative } from '@/lib/native';
 import { startOutbox } from '@/lib/outbox';
 import { startPush } from '@/lib/push';
+import { startScreenTime } from '@/lib/screenTime';
 import { startWidgets } from '@/lib/widgets';
 import { C } from '@/theme';
 
@@ -32,8 +33,9 @@ export default function RootLayout() {
   // Notification taps, Nora's calls on the system call screen, alarms' Open button and the home screen widgets.
   // Each is a no-op on the web and on a build without its native module. The outbox sends writes kept on the phone.
   // startLine: Nora's phone line (the needs-you count, call blocking, Live Activity tokens, its buttons' links).
+  // startScreenTime: on each foreground, sends the feed minutes the extensions queued and applies Nora's lock plan.
   useEffect(() => {
-    const stops = [startPush(), startCalls(), startAlarms(), startWidgets(), startOutbox(), startLine()];
+    const stops = [startPush(), startCalls(), startAlarms(), startWidgets(), startOutbox(), startLine(), startScreenTime()];
     return () => stops.forEach((stop) => stop());
   }, []);
   if (!loaded && !error) return null;

@@ -1,0 +1,164 @@
+# A development-signed Agentic OS build for Vedant's own iPhone, installed over the air (no TestFlight). It exists for
+# Screen Time: Family Controls works on development profiles without Apple's approval, which TestFlight needs.
+# Release configuration (JS bundled in, no Metro), signed with the Apple Development certificate in repo secrets and
+# development profiles holding every enabled registered iPhone (scripts/ios_signing.py, SIGNING=dev).
+#
+# Run it: git push ios-build expo-v3:ota. Then on the PC: python scripts/ota_publish.py <run id> downloads the IPA,
+# decrypts it, writes the itms-services manifest and publishes the install page with the preview CLI.
+#
+# This repo is public, so its logs and artifacts are public: the IPA is uploaded encrypted (OTA_KEY secret; the key
+# also sits on the PC) and nothing prints UDIDs, names or keys.
+# When the profiles don't grant Family Controls yet ("Family Controls (Development)" off for the App IDs), it still
+# compiles everything unsigned, to prove the code, and then fails saying so.
+name: iOS dev OTA
+on:
+  push:
+    branches: [ota]
+  workflow_dispatch:
+concurrency:
+  group: ios-dev-ota
+  cancel-in-progress: true
+env:
+  BUNDLE_ID: com.norrita.agenticos
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          echo "ASC_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8" >> $GITHUB_ENV
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+      - name: Build number
+        # one above App Store Connect's highest, like the TestFlight builds, so it installs over them
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUILD_FLOOR: '100'
+        run: python3 scripts/ios_signing.py next_build
+      - name: Xcode 26 or newer
+        run: |
+          major() { xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1; }
+          if [ "$(major)" -lt 26 ]; then
+            pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+            [ -n "$pick" ] || { echo "No Xcode 26 on this runner"; exit 1; }
+            sudo xcode-select -s "$pick/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - uses: actions/setup-node@v4
+        with: {node-version: 24, cache: npm}
+      - run: npm ci --no-audit --no-fund
+      - name: Screen Time core copies match
+        run: node scripts/screentime-sync.js --check
+      - name: Development certificate and profiles
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SIGNING: dev
+          DEV_CERT_P12: ${{ secrets.DEV_CERT_P12 }}
+          DEV_CERT_PASSWORD: ${{ secrets.DEV_CERT_PASSWORD }}
+        run: python3 scripts/ios_signing.py setup
+      - name: Expo prebuild (iOS, with Screen Time)
+        run: |
+          SCREEN_TIME=1 IOS_BUILD_NUMBER=$BUILD_NUMBER npx expo prebuild --platform ios --no-install
+          PROJ=$(ls -d ios/*.xcodeproj | grep -v Pods | head -1)
+          NAME=$(basename "$PROJ" .xcodeproj)
+          echo "APP_NAME=$NAME" >> $GITHUB_ENV
+          echo "Project $NAME; Family Controls granted: $SCREEN_TIME_GRANTED"
+          ls ios/.targets || true
+      - name: CocoaPods
+        working-directory: ios
+        run: pod install
+      - name: Manual signing (Apple Development)
+        if: env.SCREEN_TIME_GRANTED == '1'
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ruby scripts/ios_manual_signing.rb
+          python3 scripts/ios_signing.py entitlements
+      - name: Archive (Release, JS bundled in)
+        run: |
+          set -o pipefail
+          EXTRA=""
+          if [ "$SCREEN_TIME_GRANTED" != "1" ]; then
+            echo "::warning::Family Controls not granted: compiling unsigned to check the code, no installable build"
+            EXTRA="CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="
+          fi
+          xcodebuild -workspace "ios/$APP_NAME.xcworkspace" -scheme "$APP_NAME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AgenticOS.xcarchive" \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER COMPILER_INDEX_STORE_ENABLE=NO $EXTRA \
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 && ok=0 || ok=$?
+          grep -E "error:|\*\* ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/archive.log" | sort -u | head -100 || true
+          [ $ok -eq 0 ] || { tail -80 "$RUNNER_TEMP/archive.log"; exit $ok; }
+          ls "$RUNNER_TEMP"/AgenticOS.xcarchive/Products/Applications/*.app/PlugIns
+      - name: Stop when Family Controls isn't granted
+        if: env.SCREEN_TIME_GRANTED != '1'
+        run: |
+          echo "::error::The code compiles, but the development profiles don't grant com.apple.developer.family-controls. Turn on 'Family Controls (Development)' for com.norrita.agenticos, .ActivityMonitor, .ShieldConfig and .ShieldAction in the developer portal, then run this again."
+          exit 1
+      - name: Export (development)
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          python3 scripts/ios_signing.py export_plist debugging "$RUNNER_TEMP/export.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/AgenticOS.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/out" > "$RUNNER_TEMP/export.log" 2>&1 \
+            || { tail -60 "$RUNNER_TEMP/export.log"; exit 1; }
+          ls -la "$RUNNER_TEMP/out"
+      - name: Check the signed app (entitlement keys, devices, JS bundle)
+        run: |
+          cd "$RUNNER_TEMP" && rm -rf chk && mkdir chk && cd chk && unzip -q ../out/*.ipa
+          python3 - <<'PY'
+          import json, os, plistlib, subprocess, sys
+          app = "Payload/" + [d for d in os.listdir("Payload") if d.endswith(".app")][0]
+          if not os.path.exists(f"{app}/main.jsbundle"):
+              sys.exit("main.jsbundle missing: the app would need Metro")
+          def ents(path):
+              out = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", path], capture_output=True).stdout
+              return plistlib.loads(out) if out.strip() else {}
+          bundles = [app] + [f"{app}/PlugIns/{p}" for p in sorted(os.listdir(f"{app}/PlugIns"))]
+          bad = []
+          for b in bundles:
+              ident = plistlib.load(open(f"{b}/Info.plist", "rb"))["CFBundleIdentifier"]
+              e = ents(b)
+              print(f"{ident}: {', '.join(sorted(e))} (aps {e.get('aps-environment', '-')})")
+              if (b == app or "Shield" in ident or "ActivityMonitor" in ident) and not e.get("com.apple.developer.family-controls"):
+                  bad.append(ident)
+          prof = plistlib.loads(subprocess.run(["security", "cms", "-D", "-i", f"{app}/embedded.mobileprovision"],
+                                               capture_output=True, check=True).stdout)
+          print(f"devices in the profile: {len(prof.get('ProvisionedDevices', []))}")
+          info = plistlib.load(open(f"{app}/Info.plist", "rb"))
+          json.dump({"bundle": info["CFBundleIdentifier"], "version": info["CFBundleShortVersionString"],
+                     "build": info["CFBundleVersion"], "title": info.get("CFBundleDisplayName") or info.get("CFBundleName")},
+                    open(os.path.join(os.environ["RUNNER_TEMP"], "build.json"), "w"))
+          if bad:
+              sys.exit("family-controls missing from the signature of: " + ", ".join(bad))
+          PY
+          cat "$RUNNER_TEMP/build.json"
+      - name: Encrypt the IPA
+        env:
+          OTA_KEY: ${{ secrets.OTA_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ota"
+          python3 scripts/ota_crypt.py enc "$(ls "$RUNNER_TEMP"/out/*.ipa | head -1)" "$RUNNER_TEMP/ota/app.ipa.enc"
+          cp "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/ota/build.json"
+          ls -la "$RUNNER_TEMP/ota"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentic-os-ota
+          path: ${{ runner.temp }}/ota
+          retention-days: 3
+          if-no-files-found: error
+      - name: Remove the run's signing state
+        if: ${{ always() }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py cleanup || true

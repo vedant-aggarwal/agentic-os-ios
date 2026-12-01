@@ -11,6 +11,7 @@ import {
   type CardButton, type DayLine, type DeskCard, type DeskJob, type Feedback, type MemoryEntry, type NudgeRow,
 } from '@/lib/noraDesk';
 import { NGlyph, NORA } from '@/nora/parts';
+import { ScreenTimeCard } from '@/nora/screentime/ScreenTimePage';
 import { C, F } from '@/theme';
 
 // Nora's desk (route /nora/desk, from Home's "Nora's desk" row and agenticos://nora/desk). Her offers first, each
@@ -64,6 +65,8 @@ export function NoraDesk() {
         <Offers cards={offers} state={cards} say={toast.say} reload={cards.load} />
         {/* his goals, which she plans his days from (route /goals) */}
         <GoalsCard />
+        {/* feed minutes and her lock (route /nora/screen-time); only on a build with Screen Time */}
+        <ScreenTimeCard />
         <DidToday state={today} />
         <Jobs state={jobs} say={toast.say} />
         <Memory state={memory} say={toast.say} />

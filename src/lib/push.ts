@@ -3,6 +3,7 @@ import { Alert, AppState, Platform } from 'react-native';
 import { api, currentToken } from './api';
 import { alarmsRingThroughSilent, authorizeAlarms } from './alarms';
 import { openLink, parseLink } from './links';
+import { apsEnvironment } from './screenTime';
 
 // Push notifications: the APNs token goes to the PC (POST /devices { kind: 'apns', token }, as the old app sent it),
 // notifications show while the app is open, and every tap opens its agenticos:// link through openLink.
@@ -95,7 +96,10 @@ export async function registerPush(): Promise<void> {
     ]);
     const hex = String(t.data ?? '').toLowerCase();
     if (!/^[0-9a-f]{32,400}$/.test(hex) || sentFor === `${session}:${hex}`) return;
-    await api('/devices', { method: 'POST', body: { kind: 'apns', token: hex } });
+    // A development-signed build (the over-the-air Screen Time build) gets an APNs sandbox token: say so, optional
+    // field, so the PC can send it through api.sandbox.push.apple.com.
+    const sandbox = apsEnvironment() === 'development';
+    await api('/devices', { method: 'POST', body: { kind: 'apns', token: hex, ...(sandbox ? { env: 'sandbox' } : {}) } });
     sentFor = `${session}:${hex}`;
   } catch {
     // offline or APNs unreachable: the next foreground tries again

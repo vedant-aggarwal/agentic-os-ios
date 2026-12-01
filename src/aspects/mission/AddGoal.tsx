@@ -5,11 +5,11 @@ import { call, useGet } from '@/lib/mod';
 import { C, type AspectKey } from '@/theme';
 import { act, ASPECT_KEYS, ASPECT_LABEL, M, message, nextStart, NUMBER_WORDS, slotsPath } from './data';
 import type { AddInit } from './nav';
-import { Dot, s as ps } from './parts';
+import { Dot, DuePicker, s as ps } from './parts';
 import type { Full, GoalDraft, Horizon, Ladder } from './types';
 
 const HORIZONS = [
-  { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }, { key: 'quarter', label: 'Quarter' }, { key: 'year', label: 'Year' },
+  { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }, { key: 'quarter', label: 'Quarter' }, { key: 'year', label: 'Year' }, { key: 'life', label: 'Life' },
 ] as const;
 type H = (typeof HORIZONS)[number]['key'];
 const RANK: Record<Horizon, number> = { week: 1, month: 2, quarter: 3, year: 4, decade: 5, life: 6 };
@@ -17,6 +17,7 @@ const MO = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'Aug
 
 /** The period a goal lands in, said plainly: "23 to 29 Nov", "December", "Oct to Dec", "2027". */
 function periodWord(h: H, day: string) {
+  if (h === 'life') return 'your life';
   const [y, m] = day.split('-').map(Number);
   if (h === 'week') { const s = weekStart(day), e = addDays(s, 6); return s.slice(5, 7) === e.slice(5, 7) ? `${Number(s.slice(8))} to ${shortDay(e)}` : `${shortDay(s)} to ${shortDay(e)}`; }
   if (h === 'month') return `${MO[m - 1]}${y === Number(today().slice(0, 4)) ? '' : ` ${y}`}`;
@@ -46,6 +47,7 @@ function Body({ init, onClose, day }: { init: AddInit; onClose: () => void; day:
   const [start, setStart] = useState<string | null>(init.start ?? null);
   const [aspects, setAspects] = useState<AspectKey[]>(init.aspects ?? []);
   const [parent, setParent] = useState<string | null>(init.parent ?? null);
+  const [due, setDue] = useState<string | null>(null);
   const [draft, setDraft] = useState<GoalDraft | null>(null);
   const [title, setTitle] = useState('');
   const [steps, setSteps] = useState<string[]>([]);
@@ -78,7 +80,7 @@ function Body({ init, onClose, day }: { init: AddInit; onClose: () => void; day:
     try {
       await act('/goal', {
         title: (draft ? title : text).trim(), horizon: h, start: s, aspects, parent,
-        measure: draft?.measure || null, milestones: draft ? steps.filter((x) => x.trim()) : [], draft: draft?.draft ?? null, ...extra,
+        measure: draft?.measure || null, milestones: draft ? steps.filter((x) => x.trim()) : [], draft: draft?.draft ?? null, due: due ?? draft?.due ?? null, ...extra,
       });
       haptic.success();
       a.notice(extra.start ? `Kept for ${periodWord(h, extra.start)}` : 'Goal added');
@@ -142,8 +144,9 @@ function Body({ init, onClose, day }: { init: AddInit; onClose: () => void; day:
       <View style={st.group}>
         <Text style={t.footnote}>When</Text>
         <SegTabs tabs={HORIZONS} value={h} onChange={(k) => { setH(k); if (k !== init.horizon) setStart(null); setParent(null); }} />
-        <Text style={[t.footnote, t.num]}>{`Goes in ${periodWord(h, onDay)}`}</Text>
+        <Text style={[t.footnote, t.num]}>{h === 'life' ? 'Holds for life, with no period to close' : `Goes in ${periodWord(h, onDay)}`}</Text>
       </View>
+      <DuePicker value={due} onChange={setDue} />
       <View style={st.group}>
         <Text style={t.footnote}>Sections it serves</Text>
         <View style={st.chips}>

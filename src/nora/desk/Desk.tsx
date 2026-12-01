@@ -4,6 +4,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'r
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Block, Button, Chip, Empty, Glyph, Group, Item, Press, Skeleton, SURF, t, tint } from '@/aspects/kit';
+import { GoalsCard } from '@/goals/GoalsEntry';
 import { errText, LineScreen, LineTop, NORA_TEXT, useToast } from '@/line/parts';
 import {
   buttonsOf, cardTypeName, desk, isOffer, nudgeName,
@@ -15,7 +16,8 @@ import { C, F } from '@/theme';
 // Nora's desk (route /nora/desk, from Home's "Nora's desk" row and agenticos://nora/desk). Her offers first, each
 // answered in one tap: the tap goes to her chat as her button line and the card shows what he said. Then what she did
 // today, her scheduled jobs (pause, resume, run now), what she remembers (edit, forget) and how often each kind of
-// nudge comes (less, more, mute for a few days). Server: modules/noraview.ts on the PC.
+// nudge comes (less, more, mute for a few days). A card under the offers opens his Goals, which she plans his days
+// from. Server: modules/noraview.ts on the PC.
 
 type Load<T> = { data: T | null; error: string | null };
 const FRESH = { data: null, error: null };
@@ -60,6 +62,8 @@ export function NoraDesk() {
           onRefresh={() => { setRefreshing(true); void all().finally(() => setRefreshing(false)); }} />}>
         <LineTop title="Nora's desk" sub={sub} subColor={open ? NORA_TEXT : undefined} />
         <Offers cards={offers} state={cards} say={toast.say} reload={cards.load} />
+        {/* his goals, which she plans his days from (route /goals) */}
+        <GoalsCard />
         <DidToday state={today} />
         <Jobs state={jobs} say={toast.say} />
         <Memory state={memory} say={toast.say} />

@@ -11,7 +11,7 @@ import {
   refresh, sourceLine, useReadingSync, useSources, type Jar, type Sources,
 } from './data';
 import { useNav } from './nav';
-import { aspectName, colorOf, Dot, GoalBar, GoalRow, s as ps, Serves, TickRow, Tile, useTickMilestone, useTickTask } from './parts';
+import { aspectName, colorOf, Dot, DuePicker, GoalBar, GoalRow, s as ps, Serves, TickRow, Tile, useTickMilestone, useTickTask } from './parts';
 import type { Commitment, Goal, GoalDetail, Measure, Milestone } from './types';
 
 /** One goal: its progress and where the number comes from, its next step, milestones, tasks, what it serves and what serves it. */
@@ -222,12 +222,13 @@ function EditSheet({ open, d, onClose, onSaved }: { open: boolean; d: GoalDetail
   const a = useAspect();
   const [title, setTitle] = useState(d.goal.title);
   const [aspects, setAspects] = useState<AspectKey[]>(d.goal.aspects ?? (d.goal.aspect ? [d.goal.aspect] : []));
+  const [due, setDue] = useState<string | null>(ownDue(d.goal));
   const [busy, setBusy] = useState(false);
   const [was, setWas] = useState(open);
-  if (open !== was) { setWas(open); if (open) { setTitle(d.goal.title); setAspects(d.goal.aspects ?? (d.goal.aspect ? [d.goal.aspect] : [])); } }
+  if (open !== was) { setWas(open); if (open) { setTitle(d.goal.title); setAspects(d.goal.aspects ?? (d.goal.aspect ? [d.goal.aspect] : [])); setDue(ownDue(d.goal)); } }
   const save = async () => {
     setBusy(true);
-    try { await act(`/goal/${d.goal.id}`, { title: title.trim(), aspects }); haptic.light(); onSaved(); onClose(); } catch (e) { a.notice(message(e)); } finally { setBusy(false); }
+    try { await act(`/goal/${d.goal.id}`, { title: title.trim(), aspects, ...(due !== ownDue(d.goal) ? { due } : {}) }); haptic.light(); onSaved(); onClose(); } catch (e) { a.notice(message(e)); } finally { setBusy(false); }
   };
   return (
     <Sheet open={open} onClose={onClose} title="Edit goal">
@@ -241,10 +242,14 @@ function EditSheet({ open, d, onClose, onSaved }: { open: boolean; d: GoalDetail
           ))}
         </View>
       </View>
+      {open ? <DuePicker key={d.goal.id} value={due} onChange={setDue} /> : null}
       <Button label="Save" kind="accent" onPress={save} busy={busy} disabled={!title.trim()} />
     </Sheet>
   );
 }
+
+/** A due date he set himself; older goals carry their period's end as the due date, which is no choice of his. */
+const ownDue = (g: Goal) => (g.due && g.due !== g.end ? g.due : null);
 
 /** With no target there is no percentage: the big figure is the reading itself. */
 function bigReading(g: Goal, s: Sources) {

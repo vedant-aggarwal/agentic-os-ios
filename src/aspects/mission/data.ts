@@ -137,6 +137,24 @@ export function progressOf(g: Goal, s: Sources) {
   return g.status === 'done' ? 1 : g.progress / 100;
 }
 export const hasNumber = (g: Goal) => g.source.kind !== 'none';
+
+export type Pace = 'On pace' | 'Behind' | 'Not started' | 'Overdue' | 'Done';
+/**
+ * How a goal stands against its time, from the PC's two numbers (progress, and `time`: how much of its period has
+ * gone), the way the PC's own verdict reads them (server/modules/life.ts): nothing yet in the first quarter is not
+ * started, more than 20 points of time ahead of progress is behind, past its end is overdue. Null when there is no
+ * pace to keep: no end date, closed, or a Money or Body number with nothing to aim at.
+ */
+export function paceOf(g: Goal, s: Sources): Pace | null {
+  if (g.status === 'done') return 'Done';
+  if (g.status !== 'active') return null;
+  if (g.stale) return 'Overdue';
+  if (g.time == null || (['income', 'jar', 'weight'].includes(g.source.kind) && !pctKnown(g, s))) return null;
+  const p = progressOf(g, s);
+  if (p >= 1) return 'Done';
+  if (p === 0 && g.time < 0.25) return 'Not started';
+  return g.time - p > 0.2 ? 'Behind' : 'On pace';
+}
 /** A Money or Body reading with nothing to aim at has no percentage: the page shows the number alone, never a made up 0%. */
 export function pctKnown(g: Goal, s: Sources) {
   if (!['income', 'jar', 'weight'].includes(g.source.kind)) return g.source.kind !== 'none';

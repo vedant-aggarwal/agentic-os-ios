@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
-import { CheckRing, haptic, Icon, MOTION, Press, R, SURF, t, tint, undoable, useAspect } from '@/aspects/kit';
+import { CheckRing, Chip, DayPicker, haptic, Icon, MOTION, Press, R, SURF, t, Tag, tint, today, undoable, useAspect } from '@/aspects/kit';
 import { call, collection, invalidate } from '@/lib/mod';
 import { ASPECT_COLOR, C, type AspectKey } from '@/theme';
-import { ASPECT_LABEL, daysLeftLabel, message, pctKnown, progressOf, refresh, sourceLine, type Sources } from './data';
+import { ASPECT_LABEL, daysLeftLabel, dueWords, message, paceOf, pctKnown, progressOf, refresh, sourceLine, type Sources } from './data';
 import { useNav } from './nav';
 import type { Goal, Milestone } from './types';
 
@@ -57,11 +57,15 @@ export function GoalRow({ g, src, serves }: { g: Goal; src: Sources; serves?: bo
   const a = useAspect();
   const nav = useNav();
   const done = g.status !== 'active';
+  const pace = paceOf(g, src);
+  const showPace = pace && pace !== 'Done';
   return (
-    <Press label={g.title} onPress={() => nav.goal(g.id)} scale={0.99} style={s.goalRow}>
+    <Press label={showPace ? `${g.title}, ${pace}` : g.title} onPress={() => nav.goal(g.id)} scale={0.99} style={s.goalRow}>
       <View style={s.goalHead}>
         <Dot aspect={g.aspect} top={7} />
         <Text numberOfLines={3} style={[t.callout, s.flex, done && { color: C.faint }]}>{g.title}</Text>
+        {/* the pace in a quiet capsule: on pace in the goal's colour, the rest plain, never a warning colour */}
+        {showPace ? <Tag label={pace} tone={pace === 'On pace' ? 'aspect' : 'neutral'} color={colorOf(g.aspect, a.color)} /> : null}
         <Icon name="right" size={14} color={C.faint} />
       </View>
       {g.source.kind === 'none' ? null : <GoalBar progress={progressOf(g, src)} time={done ? null : g.time} color={colorOf(g.aspect, a.color)} height={4} />}
@@ -107,6 +111,24 @@ export function TickRow({ done, onTick, tickLabel, title, sub, onPress, color, v
         <CheckRing done={on} size={26} color={color} />
       </Press>
       {onPress ? <Press label={title} onPress={onPress} scale={0.99} wrap={s.flex} style={s.tickBody}>{body}</Press> : <View style={[s.flex, s.tickBody]}>{body}</View>}
+    </View>
+  );
+}
+
+/**
+ * A goal's own due date, when it has one beyond the end of its period (a life goal has no period end, so this is
+ * what gives it a pace). "No date" leaves it to the period.
+ */
+export function DuePicker({ value, onChange }: { value: string | null; onChange: (day: string | null) => void }) {
+  const [picking, setPicking] = useState(value != null);
+  return (
+    <View style={s.due}>
+      <Text style={t.footnote}>{value ? `Due ${dueWords(value)}` : 'Due date'}</Text>
+      <View style={s.chips}>
+        <Chip label="No date" selected={!picking} onPress={() => { setPicking(false); onChange(null); }} />
+        <Chip label="Pick a day" selected={picking} onPress={() => { setPicking(true); if (!value) onChange(today()); }} />
+      </View>
+      {picking ? <DayPicker value={value ?? today()} onChange={onChange} /> : null}
     </View>
   );
 }
@@ -199,6 +221,8 @@ export const s = StyleSheet.create({
   value: { color: C.textSoft },
   disc: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
   linkWrap: { alignSelf: 'flex-start' },
+  due: { gap: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   link: { minHeight: 44, justifyContent: 'center' },
   tileWrap: { flexBasis: '47%', flexGrow: 1 },
   tile: {

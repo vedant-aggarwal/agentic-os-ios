@@ -11,6 +11,7 @@ import { ASPECT_KEYS, ASPECT_NAME, aspectOfArea } from '@/lib/aspects';
 import { DEMO } from '@/lib/demo';
 import { LineEntry } from '@/line/HomeEntry';
 import { DeskEntry } from '@/nora/desk/DeskEntry';
+import { GoalsEntry } from '@/goals/GoalsEntry';
 import { markSeen, nora as noraApi, type FeedItem, type NoraHome } from '@/lib/nora';
 import type { Task } from '@/lib/today';
 import { Ball, useTurn } from '@/nora/Sphere';
@@ -339,6 +340,8 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
         <LineEntry />
         {/* Nora's desk: her offers first, then her jobs, memory and nudges (src/nora/desk) */}
         <DeskEntry />
+        {/* Goals: his mission line, goals by horizon with their pace, the life wheel (src/goals) */}
+        <GoalsEntry />
 
         <View>
           <View style={st.headRow}>

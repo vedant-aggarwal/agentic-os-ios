@@ -17,24 +17,12 @@ export function PurposeTab() {
   const a = useAspect();
   const purpose = useCollection<PurposeDoc>('mission', 'purpose');
   const life = useCollection<Direction>('mission', 'life');
-  const [edit, setEdit] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ text: string; why: string } | null>(null);
-  const [busy, setBusy] = useState<'save' | 'draft' | 'dir' | null>(null);
+  const [busy, setBusy] = useState<'dir' | null>(null);
   const [dir, setDir] = useState('');
   const [fam, setFam] = useState<Direction['fam']>('work');
 
   const versions = (purpose.items ?? []).filter((p) => !p.deleted_at).sort(newest);
-  const cur = versions[0] ?? null;
   const dirs = (life.items ?? []).filter((d) => !d.deleted_at).sort((x, y) => (x.position ?? 0) - (y.position ?? 0));
-  const save = async (text: string, by: 'me' | 'agent' = 'me') => {
-    if (!text.trim()) return;
-    setBusy('save');
-    try { await purpose.put({ text: text.trim(), by }); haptic.success(); setEdit(null); setDraft(null); refresh(); } catch (e) { a.notice(message(e)); } finally { setBusy(null); }
-  };
-  const ask = async () => {
-    setBusy('draft');
-    try { setDraft(await call<{ text: string; why: string }>(`${M}/draft`, { kind: 'purpose' })); } catch (e) { a.notice(message(e)); } finally { setBusy(null); }
-  };
   const addDir = async () => {
     const title = dir.trim();
     if (!title || busy) return;
@@ -52,6 +40,66 @@ export function PurposeTab() {
     }).catch((e) => a.notice(message(e)));
   };
 
+  return (
+    <>
+      <PurposeLine />
+      <Block title="Lifetime directions" sub="A few lines that hold for life. Year and quarter goals point at them.">
+        {life.items == null ? (life.error ? <Failed message={life.error} onRetry={life.refresh} /> : <Skeleton height={120} radius={22} />) : (
+          <>
+            {dirs.length ? (
+              <Group inset={36}>
+                {dirs.map((d) => (
+                  <Item key={d.id} title={d.title} sub={FAMS.find((f) => f.key === d.fam)?.label} left={<Dot aspect={FAM_ASPECT[d.fam]} />}
+                    action={<IconButton label={`Remove ${d.title}`} size={36} plain onPress={() => removeDir(d)}><Icon name="trash" size={16} color={C.faint} /></IconButton>} />
+                ))}
+              </Group>
+            ) : null}
+            <Group pad>
+              <Field label={dirs.length ? 'Add a direction' : 'Your first direction'} value={dir} onChangeText={setDir} placeholder="A line that holds for life" maxLength={200} onSubmit={() => void addDir()} />
+              {dir.trim() ? (
+                <>
+                  <View style={st.chips}>{FAMS.map((f) => <Chip key={f.key} label={f.label} icon={<Dot aspect={FAM_ASPECT[f.key]} />} selected={fam === f.key} onPress={() => setFam(f.key)} />)}</View>
+                  <Button label="Add direction" kind="soft" small busy={busy === 'dir'} onPress={() => void addDir()} wrap={st.left} />
+                </>
+              ) : null}
+            </Group>
+          </>
+        )}
+      </Block>
+
+      {versions.length > 1 ? (
+        <Block title="Earlier versions">
+          <Group>
+            {versions.slice(1, 6).map((v) => <Item key={v.id} title={v.text} lines={3} sub={v.created_at ? cap(when(dayOf(v.created_at))) : null} />)}
+          </Group>
+        </Block>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The line he lives by (his mission statement): read, rewrite, or a draft from his goals. Each save is a new version,
+ * so the earlier ones stay. Also the top of the Goals page (src/goals).
+ */
+export function PurposeLine() {
+  const a = useAspect();
+  const purpose = useCollection<PurposeDoc>('mission', 'purpose');
+  const [edit, setEdit] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; why: string } | null>(null);
+  const [busy, setBusy] = useState<'save' | 'draft' | null>(null);
+
+  const versions = (purpose.items ?? []).filter((p) => !p.deleted_at).sort(newest);
+  const cur = versions[0] ?? null;
+  const save = async (text: string, by: 'me' | 'agent' = 'me') => {
+    if (!text.trim()) return;
+    setBusy('save');
+    try { await purpose.put({ text: text.trim(), by }); haptic.success(); setEdit(null); setDraft(null); refresh(); } catch (e) { a.notice(message(e)); } finally { setBusy(null); }
+  };
+  const ask = async () => {
+    setBusy('draft');
+    try { setDraft(await call<{ text: string; why: string }>(`${M}/draft`, { kind: 'purpose' })); } catch (e) { a.notice(message(e)); } finally { setBusy(null); }
+  };
   let lead;
   if (purpose.items == null) {
     lead = purpose.error ? <Failed message={purpose.error} onRetry={purpose.refresh} /> : <Skeleton height={200} radius={28} />;
@@ -112,37 +160,6 @@ export function PurposeTab() {
         </Block>
       ) : null}
 
-      <Block title="Lifetime directions" sub="A few lines that hold for life. Year and quarter goals point at them.">
-        {life.items == null ? (life.error ? <Failed message={life.error} onRetry={life.refresh} /> : <Skeleton height={120} radius={22} />) : (
-          <>
-            {dirs.length ? (
-              <Group inset={36}>
-                {dirs.map((d) => (
-                  <Item key={d.id} title={d.title} sub={FAMS.find((f) => f.key === d.fam)?.label} left={<Dot aspect={FAM_ASPECT[d.fam]} />}
-                    action={<IconButton label={`Remove ${d.title}`} size={36} plain onPress={() => removeDir(d)}><Icon name="trash" size={16} color={C.faint} /></IconButton>} />
-                ))}
-              </Group>
-            ) : null}
-            <Group pad>
-              <Field label={dirs.length ? 'Add a direction' : 'Your first direction'} value={dir} onChangeText={setDir} placeholder="A line that holds for life" maxLength={200} onSubmit={() => void addDir()} />
-              {dir.trim() ? (
-                <>
-                  <View style={st.chips}>{FAMS.map((f) => <Chip key={f.key} label={f.label} icon={<Dot aspect={FAM_ASPECT[f.key]} />} selected={fam === f.key} onPress={() => setFam(f.key)} />)}</View>
-                  <Button label="Add direction" kind="soft" small busy={busy === 'dir'} onPress={() => void addDir()} wrap={st.left} />
-                </>
-              ) : null}
-            </Group>
-          </>
-        )}
-      </Block>
-
-      {versions.length > 1 ? (
-        <Block title="Earlier versions">
-          <Group>
-            {versions.slice(1, 6).map((v) => <Item key={v.id} title={v.text} lines={3} sub={v.created_at ? cap(when(dayOf(v.created_at))) : null} />)}
-          </Group>
-        </Block>
-      ) : null}
     </>
   );
 }

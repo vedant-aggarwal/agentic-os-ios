@@ -12,7 +12,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
 
   private func make() -> ShieldConfiguration {
     let s = ST.loadState()
-    let reason = s.lock?.reason ?? "Focus time"
+    let reason = s.lock?.reason ?? ST.ruleReason()
     let asked = s.unlockAskedAt > (s.lock?.at ?? 0) && Date().timeIntervalSince1970 - s.unlockAskedAt < 3 * 3600
     let rose = UIColor(red: 1.0, green: 0.48, blue: 0.64, alpha: 1)
     let sub = asked

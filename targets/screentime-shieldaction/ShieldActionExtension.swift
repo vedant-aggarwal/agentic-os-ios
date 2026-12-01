@@ -31,7 +31,8 @@ class ShieldActionExtension: ShieldActionDelegate {
       let asked = s.unlockAskedAt > (s.lock?.at ?? 0) && now - s.unlockAskedAt < 120
       if !asked {
         ST.mutate { st in st.unlockAskedAt = now }
-        ST.enqueue(STEvent(kind: "unlock_request", blockId: s.lock?.blockId, note: String((s.lock?.reason ?? "").prefix(200))))
+        ST.enqueue(STEvent(kind: "unlock_request", blockId: s.lock?.blockId,
+                           note: String((s.lock.map { $0.reason } ?? "rule: \(ST.ruleReason())").prefix(200))))
         notify()
       }
       // Read the plan now: when she has already said yes, the shield comes off here (a silent push can't wake a

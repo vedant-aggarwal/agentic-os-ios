@@ -49,7 +49,12 @@ public final class AosScreenTimeModule: Module {
           promise.resolve(["changed": false])
           return
         }
+        if ST.ruleHolds(g), !ST.covers(picked, ST.selection(g)) {
+          promise.resolve(["changed": false, "error": "\(ST.listName(g)) is in your rules right now, so you can add apps but not take any out. Ask Nora to change the rule."] as [String: Any])
+          return
+        }
         ST.saveSelection(picked, group: g)
+        ST.applyRules()
         var problem: String?
         do { try ST.startDaily(g) } catch { problem = "Tracking didn't start: \(error.localizedDescription)" }
         // a shield that is on covers the new choice of the groups it locks; today's blocks watch the feeds
@@ -68,6 +73,26 @@ public final class AosScreenTimeModule: Module {
       top.present(vc, animated: true)
     }.runOnQueue(.main)
 
+    /// A list he names (e.g. "Reddit"); then pick its apps with pick(id). Resolves the status with "id", or "error".
+    AsyncFunction("addList") { (name: String) -> [String: Any] in
+      var s = ScreenTimeSync.status()
+      if let id = ST.addList(name) { s["id"] = id } else {
+        s["error"] = ST.customLists().count >= ST.maxCustomLists ? "At most \(ST.maxCustomLists) lists of your own." : "Give the list a name."
+      }
+      return s
+    }
+
+    /// Removes one of his own lists (the three built-in ones stay).
+    AsyncFunction("removeList") { (id: String) async -> [String: Any] in
+      let r = ST.loadState().rules
+      if r.always.contains(id) || r.night.contains(id) {
+        var s = ScreenTimeSync.status(); s["error"] = "\(ST.listName(id)) is in your rules. Take it out of the rules first."; return s
+      }
+      ST.removeList(id)
+      await ST.flush(from: "app")
+      return ScreenTimeSync.status()
+    }
+
     /// Sends queued events and applies the server's plan. Resolves the status with ok / error.
     AsyncFunction("sync") { () async -> [String: Any] in
       await ScreenTimeSync.run(reason: "app")
@@ -76,18 +101,54 @@ public final class AosScreenTimeModule: Module {
     /// The hard way out (after the app's wait, which grows with each use today): the shield comes off for
     /// ST.unlockWindowMin minutes, then goes back on while the lock still runs. The server hears unlock_now.
     AsyncFunction("unlockNow") { () async -> [String: Any] in
-      ST.hardUnlock()
+      if ST.hardUnlock() == nil {
+        var s = ScreenTimeSync.status(); s["error"] = "At night only Nora can unlock. Tap \"Nora se poocho\" on the app."; return s
+      }
       await ST.flush(from: "app")
       return ScreenTimeSync.status()
     }
 
-    /// Stops tracking and takes any shield off (nothing is deleted on the server).
+    /// His rules (all-day lists, the night lists and hours, the adult filter). Tighter ones apply at once; looser ones
+    /// go to Nora, who answers like an unlock ask. Resolves the status plus {applied, asked, gives_up} or error.
+    AsyncFunction("setRules") { (rules: [String: Any]) async -> [String: Any] in
+      _ = await ST.flush(from: "app") // the server must know his list names first
+      guard let body = try? JSONSerialization.data(withJSONObject: rules) else {
+        var s = ScreenTimeSync.status(); s["error"] = "Bad rules."; return s
+      }
+      let (code, data) = await ST.send("/screentime/rules", method: "POST", body: body)
+      let j = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+      if (200..<300).contains(code) { _ = await ScreenTimeSync.run(reason: "rules") }
+      var s = ScreenTimeSync.status()
+      if (200..<300).contains(code) {
+        s["applied"] = j["applied"] as? Bool ?? false
+        s["asked"] = j["asked"] as? Bool ?? false
+        s["gives_up"] = j["gives_up"] ?? []
+      } else {
+        s["error"] = (j["error"] as? String) ?? (code == 0 ? "Can't reach your PC." : "Rules answered \(code).")
+      }
+      return s
+    }
+
+    /// His private slip log: when, and what led there (optional). No streaks; Nora's dream reads the pattern.
+    AsyncFunction("logSlip") { (note: String?) async -> [String: Any] in
+      let n = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+      ST.enqueue(STEvent(kind: "slip", note: n?.isEmpty == false ? String(n!.prefix(200)) : nil))
+      _ = await ST.flush(from: "app")
+      return ScreenTimeSync.status()
+    }
+
+    /// Stops tracking and takes Nora's lock off (nothing is deleted on the server). The rules stay; not at night.
     AsyncFunction("stop") { () -> [String: Any] in
+      if ST.inNight(ST.loadState().rules) {
+        var s = ScreenTimeSync.status(); s["error"] = "Not at night."; return s
+      }
       ST.stopDaily()
       ST.clearShield(note: "tracking stopped")
       ST.shieldStore.clearAllSettings()
       ST.registerBlocks([])
       DeviceActivityCenter().stopMonitoring()
+      ST.registerNight()
+      ST.applyRules()
       return ScreenTimeSync.status()
     }
 
@@ -139,6 +200,7 @@ enum ScreenTimeSync {
   static let refreshId = "com.norrita.agenticos.screentime.refresh"
   private static let lock = NSLock()
   private static var running = false
+  private static var listsSent = false
 
   static func authName() -> String {
     switch AuthorizationCenter.shared.authorizationStatus {
@@ -155,6 +217,7 @@ enum ScreenTimeSync {
     lock.unlock()
     defer { lock.lock(); running = false; lock.unlock() }
 
+    if !listsSent { ST.enqueueLists(); listsSent = true } // the server learns his list names once per launch
     _ = await ST.flush(from: "app")
     guard AuthorizationCenter.shared.authorizationStatus == .approved else {
       var s = status(); s["ok"] = false; s["error"] = "Screen Time isn't authorized yet."; return s
@@ -182,7 +245,7 @@ enum ScreenTimeSync {
     return s
   }
 
-  static func title(_ g: String) -> String { g == "games" ? "Games" : g == "other" ? "Other distractions" : "Feed apps" }
+  static func title(_ g: String) -> String { g == "feeds" ? "Feed apps" : ST.listName(g) }
 
   static func status() -> [String: Any] {
     let s = ST.loadState()
@@ -208,9 +271,14 @@ enum ScreenTimeSync {
     return [
       "available": true,
       "groups": groups,
+      "lists": ST.groups.map { ["id": $0, "name": ST.listName($0), "builtIn": ST.builtIn.contains($0)] as [String: Any] },
+      "maxLists": ST.maxCustomLists,
       "unlockCount": unlocks,
       "unlockWait": ST.unlockWait(count: unlocks),
       "unlockWindow": ST.unlockWindowMin,
+      "rules": ["always": s.rules.always, "night": s.rules.night, "nightStart": s.rules.nightStart, "nightEnd": s.rules.nightEnd,
+                "filter": s.rules.filter, "denyDelete": s.rules.denyDelete, "denyInstall": s.rules.denyInstall] as [String: Any],
+      "nightNow": ST.inNight(s.rules),
       "extensions": extensionsPresent,
       "authorization": authName(),
       "apps": sel?.applicationTokens.count ?? 0,

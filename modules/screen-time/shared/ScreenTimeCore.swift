@@ -8,12 +8,19 @@
 //   on the server) and "selection" (the FamilyActivitySelection he picked). The sign-in is service "agentic-os-pc",
 //   accounts "token" and "api" (modules/shared-auth).
 //   ManagedSettingsStore "nora": the shield. The app and its extensions share named stores.
-//   Groups (2026-12-01): "feeds" (account "selection", as before), "games" ("selection.games") and "other"
-//   ("selection.other"), each picked on its own and counted on its own, so Nora sees where he goes when one is locked
-//   and locks only the groups she chooses (the plan's lock.groups, default feeds).
+//   Lists (2026-12-01): "feeds" (account "selection", as before), "games" ("selection.games") and "other"
+//   ("selection.other"), plus up to 5 lists he names himself (account "lists": [{id, name}], each "selection.<id>"),
+//   e.g. "Reddit" or "Chrome" with one app. Each is picked and counted on its own, so Nora sees where he goes when one
+//   is locked and locks only the lists she (or he) names (the plan's lock.groups, default feeds). Apple never gives
+//   app names; a list's name is the one he typed, sent to the server as a "lists" event.
 //   DeviceActivity: "st.daily" (feeds), "st.daily.games", "st.daily.other" (00:00-23:59, repeats, a threshold every
 //   5 / 10 / 15 minutes of use), "st.lock" (a server lock's end), "st.override" (the end of an unlock window, when the
 //   shield goes back on), "st.b.<block id>" (one per work block today, a threshold at the block's feed limit).
+//   Rules (2026-12-01, his ask): standing locks the phone keeps by itself, from the plan's "rules": the adult-website
+//   filter (store "nora.rules", always), lists blocked all day ("always", e.g. Reddit; store "nora.rules") and the
+//   night lock (store "nora.night", activity "st.night", e.g. 22:30-06:00: his night lists, and no deleting or
+//   installing apps). Only an unlock from Nora (unlock_until) lifts their shields, never the filter; "Unlock now" is
+//   off inside the night window.
 //   Plan delivery: a silent push only reaches a running app, so the monitor extension also reads the plan on each
 //   threshold (at most once a minute) and the shield's button reads it after an ask. The lock lands within one
 //   threshold of use even with the app closed.
@@ -34,7 +41,7 @@ import Security
 struct STEvent: Codable {
   var id: String
   var ts: Int
-  var kind: String // usage | shield_on | shield_off | unlock_request | unlock_now | auth
+  var kind: String // usage | shield_on | shield_off | unlock_request | unlock_now | auth | lists | slip
   var minutes_today: Int?
   var group: String? // usage of "games" or "other"; nil is feeds (what older builds sent)
   var block_id: String?
@@ -81,6 +88,16 @@ struct STNet: Codable {
   var lastFrom = ""
 }
 
+struct STRules: Codable, Equatable {
+  var always: [String] = []      // lists shielded all day
+  var night: [String] = []       // lists shielded inside the night window
+  var nightStart = "22:30"
+  var nightEnd = "06:00"
+  var filter = true              // Apple's adult-website filter, all browsers
+  var denyDelete = true          // at night: Agentic OS (and other apps) can't be deleted
+  var denyInstall = true         // at night: no installing apps (a new browser)
+}
+
 struct STState: Codable {
   var day = ""
   var minutes = 0
@@ -105,6 +122,7 @@ struct STState: Codable {
   var unlockCount = 0 // "Unlock now" presses today: each makes the next wait longer
   var held: STLock? // the lock an unlock window lifted, put back when the window ends
   var lastPlanFetch: Double = 0
+  var rules = STRules()
 
   init() {}
 
@@ -134,6 +152,7 @@ struct STState: Codable {
     unlockCount = try c.decodeIfPresent(Int.self, forKey: .unlockCount) ?? 0
     held = try c.decodeIfPresent(STLock.self, forKey: .held)
     lastPlanFetch = try c.decodeIfPresent(Double.self, forKey: .lastPlanFetch) ?? 0
+    rules = try c.decodeIfPresent(STRules.self, forKey: .rules) ?? STRules()
   }
 }
 
@@ -147,15 +166,19 @@ enum ST {
   /// 48 thresholds (5 minutes to 4 hours). Apple documents no cap on events per activity, but forum reports show
   /// large sets misbehaving; 48 stays well clear and covers a bad day. Past 4 hours the count stays at 240.
   static let capMinutes = 240
-  static let maxBlocks = 12 // DeviceActivity allows 20 monitored activities per app: daily + lock + 12 blocks
+  // DeviceActivity allows 20 monitored activities per app: 3 + 5 lists' dailies, lock, override, night and 9 blocks
+  static let maxBlocks = 9
+  static let maxCustomLists = 5
   static let daily = DeviceActivityName("st.daily")
   static let lockActivity = DeviceActivityName("st.lock")
   static let overrideActivity = DeviceActivityName("st.override")
-  static let groups = ["feeds", "games", "other"]
+  static let builtIn = ["feeds", "games", "other"]
+  static let builtInNames = ["feeds": "Feeds", "games": "Games", "other": "Other distractions"]
+  static var groups: [String] { builtIn + customLists().map(\.id) }
   static let unlockWindowMin = 10
 
-  /// Minutes between thresholds: fine for feeds, coarser for the rest (fewer events, and the lock check rides on them).
-  static func step(_ g: String) -> Int { g == "feeds" ? 5 : g == "games" ? 10 : 15 }
+  /// Minutes between thresholds: fine for feeds and his own lists, coarser for games and other.
+  static func step(_ g: String) -> Int { g == "games" ? 10 : g == "other" ? 15 : 5 }
   static func dailyName(_ g: String) -> DeviceActivityName { g == "feeds" ? daily : DeviceActivityName("st.daily.\(g)") }
   static func groupOf(_ a: DeviceActivityName) -> String? {
     if a == daily { return "feeds" }
@@ -169,6 +192,9 @@ enum ST {
   static func unlockCountToday() -> Int { let s = loadState(); return s.unlockDay == dayKey() ? s.unlockCount : 0 }
   static let blockPrefix = "st.b."
   static let shieldStore = ManagedSettingsStore(named: ManagedSettingsStore.Name("nora"))
+  static let ruleStore = ManagedSettingsStore(named: ManagedSettingsStore.Name("nora.rules"))
+  static let nightStore = ManagedSettingsStore(named: ManagedSettingsStore.Name("nora.night"))
+  static let nightActivity = DeviceActivityName("st.night")
 
   // MARK: time
 
@@ -332,6 +358,59 @@ enum ST {
   }
 
   static func anyPicked() -> Bool { groups.contains { !isEmpty(selection($0)) } }
+
+  // MARK: his own lists
+
+  struct STList: Codable { var id: String; var name: String }
+
+  static func customLists() -> [STList] {
+    guard let d = read("lists"), let l = try? JSONDecoder().decode([STList].self, from: d) else { return [] }
+    return l
+  }
+
+  static func listName(_ id: String) -> String {
+    builtInNames[id] ?? customLists().first { $0.id == id }?.name ?? id
+  }
+
+  /// A new list named by him. Its id is a slug of the name ("Reddit" -> "reddit", "YT Shorts" -> "yt-shorts"), made
+  /// unique. nil when the name is empty or there are already maxCustomLists.
+  static func addList(_ name: String) -> String? {
+    let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+    var l = customLists()
+    guard !clean.isEmpty, l.count < maxCustomLists else { return nil }
+    var slug = String(clean.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
+    while slug.contains("--") { slug = slug.replacingOccurrences(of: "--", with: "-") }
+    slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    if slug.isEmpty || !slug.allSatisfy({ $0.isASCII }) { slug = "list" }
+    slug = String(slug.prefix(20))
+    var id = slug, n = 2
+    while builtIn.contains(id) || l.contains(where: { $0.id == id }) { id = "\(slug)-\(n)"; n += 1 }
+    l.append(STList(id: id, name: clean))
+    if let d = try? JSONEncoder().encode(l) { write("lists", d) }
+    enqueueLists()
+    return id
+  }
+
+  /// Removes one of his lists: its picks, its daily activity, and it from any lock.
+  static func removeList(_ id: String) {
+    guard !builtIn.contains(id) else { return }
+    let l = customLists().filter { $0.id != id }
+    if let d = try? JSONEncoder().encode(l) { write("lists", d) }
+    write(selectionAccount(id), nil)
+    DeviceActivityCenter().stopMonitoring([dailyName(id)])
+    if let lock = loadState().lock, let gs = lock.groups, gs.contains(id) {
+      let left = gs.filter { $0 != id }
+      if let sel = union(left.isEmpty ? ["feeds"] : left) { shieldOn(sel) } else { shieldStore.clearAllSettings() }
+    }
+    enqueueLists()
+  }
+
+  /// Tells the server the names of the lists ("lists" event, note "id=Name;id=Name").
+  static func enqueueLists() {
+    let note = groups.map { "\($0)=\(listName($0).replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "=", with: "-"))" }
+      .joined(separator: ";")
+    enqueue(STEvent(kind: "lists", note: String(note.prefix(300))))
+  }
 
   static func isEmpty(_ s: FamilyActivitySelection?) -> Bool {
     guard let s else { return true }
@@ -527,6 +606,21 @@ enum ST {
   static func applyPlan(_ plan: [String: Any], full: Bool = true) {
     let now = Date().timeIntervalSince1970
     let unlockUntil = parseTime(plan["unlock_until"]) ?? 0
+    if let rj = plan["rules"] as? [String: Any] {
+      var r = STRules()
+      r.always = (rj["always"] as? [String]) ?? []
+      if let n = rj["night"] as? [String: Any] {
+        r.night = (n["groups"] as? [String]) ?? []
+        r.nightStart = (n["start"] as? String) ?? r.nightStart
+        r.nightEnd = (n["end"] as? String) ?? r.nightEnd
+        r.denyDelete = (n["deny_delete"] as? Bool) ?? r.denyDelete
+        r.denyInstall = (n["deny_install"] as? Bool) ?? r.denyInstall
+      }
+      r.filter = (rj["adult_filter"] as? Bool) ?? r.filter
+      let old = loadState().rules
+      mutate { s in s.rules = r }
+      if old != r || !DeviceActivityCenter().activities.contains(nightActivity) { registerNight() }
+    }
     var blocks: [STBlock] = []
     for case let b as [String: Any] in (plan["blocks"] as? [Any]) ?? [] {
       guard let start = parseTime(b["start"]), let end = parseTime(b["end"]), end > now, end > start else { continue }
@@ -548,8 +642,8 @@ enum ST {
       if let current {
         mutate { s in s.held = current }
         clearShield(note: "server unlock_until")
-        scheduleOverrideEnd(unlockUntil)
       }
+      scheduleOverrideEnd(unlockUntil) // the rules' shields come back at its end too
     } else if let lock = plan["lock"] as? [String: Any] {
       let until = parseTime(lock["until"]) ?? endOfDay()
       let reason = (lock["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Focus time"
@@ -569,6 +663,80 @@ enum ST {
       clearShield(note: "block no longer in plan")
     }
     if full { registerBlocks(blocks) }
+    applyRules()
+  }
+
+  // MARK: rules
+
+  static func minutesOf(_ hm: String) -> Int? {
+    let p = hm.split(separator: ":")
+    guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+    return h * 60 + m
+  }
+
+  static func inNight(_ r: STRules, at d: Date = Date()) -> Bool {
+    guard let a = minutesOf(r.nightStart), let b = minutesOf(r.nightEnd), a != b else { return false }
+    let m = minutesSinceMidnight(d)
+    return a > b ? (m >= a || m < b) : (m >= a && m < b)
+  }
+
+  static func setShield(_ st: ManagedSettingsStore, _ sel: FamilyActivitySelection?) {
+    guard let sel, !isEmpty(sel) else {
+      st.shield.applications = nil; st.shield.applicationCategories = nil
+      st.shield.webDomains = nil; st.shield.webDomainCategories = nil
+      return
+    }
+    st.shield.applications = sel.applicationTokens.isEmpty ? nil : sel.applicationTokens
+    st.shield.applicationCategories = sel.categoryTokens.isEmpty ? nil : .specific(sel.categoryTokens)
+    st.shield.webDomains = sel.webDomainTokens.isEmpty ? nil : sel.webDomainTokens
+    st.shield.webDomainCategories = sel.categoryTokens.isEmpty ? nil : .specific(sel.categoryTokens)
+  }
+
+  /// The standing rules, applied from the saved copy (app, monitor extension, shield button all call this): the
+  /// adult filter and the always-lists on "nora.rules"; inside the night window the night lists and no deleting or
+  /// installing apps on "nora.night". Nora's unlock window lifts the shields only.
+  static func applyRules(at d: Date = Date()) {
+    let s = loadState()
+    let r = s.rules
+    let unlocked = d.timeIntervalSince1970 < s.unlockUntil
+    ruleStore.webContent.blockedByFilter = r.filter ? .auto() : nil
+    setShield(ruleStore, unlocked ? nil : union(r.always))
+    let night = inNight(r, at: d)
+    setShield(nightStore, night && !unlocked ? union(r.night) : nil)
+    nightStore.application.denyAppRemoval = night && r.denyDelete ? true : nil
+    nightStore.application.denyAppInstallation = night && r.denyInstall ? true : nil
+  }
+
+  /// The shield's line when a rule (not a lock) put it there.
+  static func ruleReason(at d: Date = Date()) -> String {
+    let r = loadState().rules
+    return inNight(r, at: d) ? "Raat ka lock, \(r.nightStart) se \(r.nightEnd) tak. Sirf Nora khol sakti hai."
+                             : "Ye hamesha band hai. Sirf Nora khol sakti hai."
+  }
+
+  /// A list a rule holds now (all day, or the night lists inside the night): its picks can't shrink and it can't be
+  /// removed until Nora changes the rule.
+  static func ruleHolds(_ g: String, at d: Date = Date()) -> Bool {
+    let r = loadState().rules
+    return r.always.contains(g) || (inNight(r, at: d) && r.night.contains(g))
+  }
+
+  static func covers(_ a: FamilyActivitySelection, _ b: FamilyActivitySelection?) -> Bool {
+    guard let b else { return true }
+    return b.applicationTokens.isSubset(of: a.applicationTokens) && b.categoryTokens.isSubset(of: a.categoryTokens)
+      && b.webDomainTokens.isSubset(of: a.webDomainTokens)
+  }
+
+  /// The night window as a repeating DeviceActivity, so the monitor extension switches it on and off by itself.
+  static func registerNight() {
+    let center = DeviceActivityCenter()
+    center.stopMonitoring([nightActivity])
+    let r = loadState().rules
+    guard let a = minutesOf(r.nightStart), let b = minutesOf(r.nightEnd), a != b,
+          !r.night.isEmpty || r.denyDelete || r.denyInstall else { return }
+    let sch = DeviceActivitySchedule(intervalStart: DateComponents(hour: a / 60, minute: a % 60),
+                                     intervalEnd: DateComponents(hour: b / 60, minute: b % 60), repeats: true)
+    try? center.startMonitoring(nightActivity, during: sch)
   }
 
   /// Reads the plan and applies it (the lock part only when full is false: the extensions don't touch block
@@ -601,7 +769,8 @@ enum ST {
   /// goes back on (the monitor extension at st.override's end). Each press today makes the next wait longer. The
   /// server hears unlock_now with the window's end. Returns that end.
   @discardableResult
-  static func hardUnlock() -> Double {
+  static func hardUnlock() -> Double? {
+    if inNight(loadState().rules) { return nil } // at night only Nora unlocks (his rule)
     let now = Date().timeIntervalSince1970
     let until = now + Double(unlockWindowMin * 60)
     let day = dayKey()
@@ -623,15 +792,16 @@ enum ST {
   static func endUnlockWindow() {
     let now = Date().timeIntervalSince1970
     let s = loadState()
-    guard s.lock == nil, let h = s.held, h.until > now else { return }
     mutate { st in
       if now >= st.overrideUntil - 60 { st.overrideUntil = 0 }
       if now >= st.unlockUntil - 60 { st.unlockUntil = 0 }
     }
-    if applyShield(reason: h.reason, source: h.source, until: h.until, blockId: h.blockId, groups: h.groups ?? ["feeds"]) != nil,
+    if s.lock == nil, let h = s.held, h.until > now,
+       applyShield(reason: h.reason, source: h.source, until: h.until, blockId: h.blockId, groups: h.groups ?? ["feeds"]) != nil,
        h.source == "server" {
       scheduleLockEnd(h.until)
     }
+    applyRules()
   }
 
   static func scheduleOverrideEnd(_ until: Double) {

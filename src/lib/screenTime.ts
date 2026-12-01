@@ -9,11 +9,17 @@ import { currentToken } from './api';
 // a background refresh and a silent push; JS only shows the state and starts a sync when the app comes forward.
 // Times from native are unix seconds.
 
-export type STGroupId = 'feeds' | 'games' | 'other';
+/** feeds | games | other, or the id of a list he named ("reddit") */
+export type STGroupId = string;
 export const ST_GROUPS: STGroupId[] = ['feeds', 'games', 'other'];
+export type STList = { id: STGroupId; name: string; builtIn: boolean };
 export type STGroup = { apps: number; categories: number; domains: number; minutes: number; lastUsageAt: number; tracking: boolean };
 export type STLock = { reason: string; until: number; source: 'server' | 'block'; blockId: string | null; at: number; groups?: STGroupId[] };
 export type STBlock = { id: string; label: string; start: number; end: number; limit: number };
+/** His standing rules: lists locked all day, lists locked at night (and no deleting/installing apps), the adult filter. */
+export type STRules = { always: STGroupId[]; night: STGroupId[]; nightStart: string; nightEnd: string; filter: boolean; denyDelete: boolean; denyInstall: boolean };
+export type STRulesBody = { always?: STGroupId[]; night?: { groups?: STGroupId[]; start?: string; end?: string; deny_delete?: boolean; deny_install?: boolean }; adult_filter?: boolean; why?: string };
+export type STRulesResult = STStatus & { applied?: boolean; asked?: boolean; gives_up?: string[] };
 export type STStatus = {
   available: boolean;
   /** the three extensions are in this build (a TestFlight build leaves them out until Apple approves) */
@@ -22,6 +28,12 @@ export type STStatus = {
   apps: number; categories: number; domains: number;
   /** each group picked and counted on its own (an older build has only the feeds, in the fields above) */
   groups?: Record<STGroupId, STGroup>;
+  /** every list in order: the three built-in ones, then his own (a build before lists has none) */
+  lists?: STList[];
+  maxLists?: number;
+  /** a build before rules has none */
+  rules?: STRules;
+  nightNow?: boolean;
   /** "Unlock now" presses today, the wait before the next one works (s) and the window it opens (min) */
   unlockCount?: number; unlockWait?: number; unlockWindow?: number;
   tracking: boolean;
@@ -49,6 +61,10 @@ type Native = {
   status(): STStatus;
   authorize(): Promise<STStatus>;
   pick(group?: STGroupId): Promise<PickResult>;
+  addList(name: string): Promise<STStatus & { id?: string }>;
+  removeList(id: string): Promise<STStatus>;
+  setRules(rules: STRulesBody): Promise<STRulesResult>;
+  logSlip(note?: string): Promise<STStatus>;
   sync(): Promise<STStatus>;
   unlockNow(): Promise<STStatus>;
   stop(): Promise<STStatus>;
@@ -64,6 +80,10 @@ export const screenTime = {
   status: (): STStatus | null => { try { return N?.status() ?? null; } catch { return null; } },
   authorize: () => (N ? N.authorize() : Promise.reject(new Error('Screen Time needs the new build.'))),
   pick: (group: STGroupId = 'feeds') => (N ? N.pick(group) : Promise.reject(new Error('Screen Time needs the new build.'))),
+  addList: (name: string) => (N?.addList ? N.addList(name) : Promise.reject(new Error('Lists need the new build.'))),
+  removeList: (id: string) => (N?.removeList ? N.removeList(id) : Promise.reject(new Error('Lists need the new build.'))),
+  setRules: (rules: STRulesBody) => (N?.setRules ? N.setRules(rules) : Promise.reject(new Error('Rules need the new build.'))),
+  logSlip: (note?: string) => (N?.logSlip ? N.logSlip(note ?? '') : Promise.reject(new Error('Slip log needs the new build.'))),
   sync: () => (N ? N.sync() : Promise.reject(new Error('Screen Time needs the new build.'))),
   unlockNow: () => (N ? N.unlockNow() : Promise.reject(new Error('Screen Time needs the new build.'))),
   stop: () => (N ? N.stop() : Promise.reject(new Error('Screen Time needs the new build.'))),

@@ -10,11 +10,18 @@ import ManagedSettings
 //             takes that shield off
 //   st.lock   the end of the server's lock -> the shield comes off
 //   st.override the end of an unlock window ("Unlock now" or Nora's unlock) -> the lock it lifted goes back on
+//   st.night  the night window's start and end -> the rules re-applied (night lists, no deleting/installing apps)
 // Every event is queued in the shared keychain first, then POSTed with a short wait: Apple ends this extension when
 // the callback returns, so a request cut off here is sent by the app on its next foreground or background refresh.
 class DeviceActivityMonitorExtension: DeviceActivityMonitor {
   override func intervalDidStart(for activity: DeviceActivityName) {
     super.intervalDidStart(for: activity)
+    if activity == ST.nightActivity {
+      ST.applyRules()
+      ST.syncPlanBlocking(from: "monitor", force: true)
+      ST.applyRules(at: Date().addingTimeInterval(90)) // the start can fire a few seconds early
+      return
+    }
     if ST.groupOf(activity) != nil {
       // a new day: yesterday's count resets on the first threshold, nothing to send
       return
@@ -30,7 +37,11 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     super.intervalDidEnd(for: activity)
     let s = ST.loadState()
     let now = Date().timeIntervalSince1970
-    if activity == ST.overrideActivity {
+    if activity == ST.nightActivity {
+      // intervalDidEnd can fire a moment early: re-check a minute later is not possible here, so use the end minute
+      ST.applyRules(at: Date().addingTimeInterval(90))
+      ST.flushBlocking(from: "monitor")
+    } else if activity == ST.overrideActivity {
       ST.endUnlockWindow()
       ST.syncPlanBlocking(from: "monitor", force: true)
     } else if activity == ST.lockActivity, let l = s.lock, l.source == "server", now >= l.until - 60 {
@@ -49,6 +60,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       guard event.rawValue.hasPrefix("u."), let m = Int(event.rawValue.dropFirst(2)) else { return }
       if let e = ST.recordUsage(minutes: m, group: g) { ST.enqueue(e) }
       ST.syncPlanBlocking(from: "monitor")
+      ST.applyRules()
       return
     }
     if event.rawValue == "limit", let b = ST.block(activity) {

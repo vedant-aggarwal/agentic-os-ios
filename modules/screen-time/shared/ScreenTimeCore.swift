@@ -96,6 +96,21 @@ struct STRules: Codable, Equatable {
   var filter = true              // Apple's adult-website filter, all browsers
   var denyDelete = true          // at night: Agentic OS (and other apps) can't be deleted
   var denyInstall = true         // at night: no installing apps (a new browser)
+  var filterDomains: [String] = ["redgifs.com"] // adult sites blocked by name on top of the filter
+
+  init() {}
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let d = STRules()
+    always = try c.decodeIfPresent([String].self, forKey: .always) ?? d.always
+    night = try c.decodeIfPresent([String].self, forKey: .night) ?? d.night
+    nightStart = try c.decodeIfPresent(String.self, forKey: .nightStart) ?? d.nightStart
+    nightEnd = try c.decodeIfPresent(String.self, forKey: .nightEnd) ?? d.nightEnd
+    filter = try c.decodeIfPresent(Bool.self, forKey: .filter) ?? d.filter
+    denyDelete = try c.decodeIfPresent(Bool.self, forKey: .denyDelete) ?? d.denyDelete
+    denyInstall = try c.decodeIfPresent(Bool.self, forKey: .denyInstall) ?? d.denyInstall
+    filterDomains = try c.decodeIfPresent([String].self, forKey: .filterDomains) ?? d.filterDomains
+  }
 }
 
 struct STState: Codable {
@@ -617,6 +632,7 @@ enum ST {
         r.denyInstall = (n["deny_install"] as? Bool) ?? r.denyInstall
       }
       r.filter = (rj["adult_filter"] as? Bool) ?? r.filter
+      r.filterDomains = (rj["filter_domains"] as? [String]) ?? r.filterDomains
       let old = loadState().rules
       mutate { s in s.rules = r }
       if old != r || !DeviceActivityCenter().activities.contains(nightActivity) { registerNight() }
@@ -699,7 +715,7 @@ enum ST {
     let s = loadState()
     let r = s.rules
     let unlocked = d.timeIntervalSince1970 < s.unlockUntil
-    ruleStore.webContent.blockedByFilter = r.filter ? .auto() : nil
+    ruleStore.webContent.blockedByFilter = r.filter ? .auto(Set(r.filterDomains.map { WebDomain(domain: $0) })) : nil
     setShield(ruleStore, unlocked ? nil : union(r.always))
     let night = inNight(r, at: d)
     setShield(nightStore, night && !unlocked ? union(r.night) : nil)

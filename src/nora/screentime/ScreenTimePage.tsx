@@ -132,7 +132,14 @@ export function ScreenTimePage() {
                     action={<View style={s.row}>
                       <Button small kind={n || l.id !== 'feeds' ? 'quiet' : 'accent'} color={NORA} label={n ? 'Change' : 'Pick'}
                         busy={busy === `pick-${l.id}`} disabled={!!busy}
-                        onPress={() => void run(`pick-${l.id}`, () => screenTime.pick(l.id))} />
+                        onPress={() => void run(`pick-${l.id}`, async () => {
+                          const r = await screenTime.pick(l.id);
+                          // a whole category (Social, Entertainment) also locks WhatsApp, Messages, Spotify... (2026-12-02)
+                          if (r.changed && r.categories && l.id !== 'games') {
+                            Alert.alert('You picked a whole category', 'A category locks every app in it: Social has WhatsApp, Messages and FaceTime; Entertainment has Spotify and Netflix. Tap Change and tick single apps instead.');
+                          }
+                          return r;
+                        })} />
                       {own ? <Button small kind="quiet" label="Remove" disabled={!!busy}
                         onPress={() => Alert.alert(`Remove ${l.name}?`, 'Nora stops counting and locking it.', [
                           { text: 'Keep', style: 'cancel' },

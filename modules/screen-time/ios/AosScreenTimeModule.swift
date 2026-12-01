@@ -28,31 +28,33 @@ public final class AosScreenTimeModule: Module {
         return s
       }
       ST.enqueue(STEvent(kind: "auth", note: ScreenTimeSync.authName()))
-      if !ST.isEmpty(ST.selection()) { try? ST.startDaily() }
+      if ST.anyPicked() { try? ST.startAllDaily() }
       _ = await ScreenTimeSync.run(reason: "authorized")
       return ScreenTimeSync.status()
     }
 
-    /// Shows Apple's app picker over the app. Resolves { changed, apps, categories, domains }.
-    AsyncFunction("pick") { (promise: Promise) in
+    /// Shows Apple's app picker over the app for one group (feeds | games | other). Resolves { changed, apps,
+    /// categories, domains }.
+    AsyncFunction("pick") { (group: String?, promise: Promise) in
+      let g = ST.groups.contains(group ?? "") ? group! : "feeds"
       guard let top = self.appContext?.utilities?.currentViewController() else {
         promise.resolve(["changed": false, "error": "No screen to show the picker on."] as [String: Any])
         return
       }
       var host: UIViewController?
-      let view = FeedPicker(selection: ST.selection() ?? FamilyActivitySelection()) { picked in
+      let view = FeedPicker(title: ScreenTimeSync.title(g), selection: ST.selection(g) ?? FamilyActivitySelection()) { picked in
         host?.dismiss(animated: true)
         host = nil
         guard let picked else {
           promise.resolve(["changed": false])
           return
         }
-        ST.saveSelection(picked)
+        ST.saveSelection(picked, group: g)
         var problem: String?
-        do { try ST.startDaily() } catch { problem = "Tracking didn't start: \(error.localizedDescription)" }
-        // a shield that is on covers the new choice; today's blocks watch it too
-        if ST.loadState().lock != nil, !ST.isEmpty(picked) { ST.shieldOn(picked) }
-        ST.registerBlocks(ST.loadState().blocks)
+        do { try ST.startDaily(g) } catch { problem = "Tracking didn't start: \(error.localizedDescription)" }
+        // a shield that is on covers the new choice of the groups it locks; today's blocks watch the feeds
+        if let l = ST.loadState().lock, let sel = ST.union(l.groups ?? ["feeds"]) { ST.shieldOn(sel) }
+        if g == "feeds" { ST.registerBlocks(ST.loadState().blocks) }
         var out: [String: Any] = [
           "changed": true, "apps": picked.applicationTokens.count, "categories": picked.categoryTokens.count,
           "domains": picked.webDomainTokens.count,
@@ -71,18 +73,10 @@ public final class AosScreenTimeModule: Module {
       await ScreenTimeSync.run(reason: "app")
     }
 
-    /// The hard way out (after the app's 30-second wait): the shield comes off now and stays off until the end of the
-    /// lock or block it was for (at least 30 minutes, at most the end of the day). The server hears unlock_now.
+    /// The hard way out (after the app's wait, which grows with each use today): the shield comes off for
+    /// ST.unlockWindowMin minutes, then goes back on while the lock still runs. The server hears unlock_now.
     AsyncFunction("unlockNow") { () async -> [String: Any] in
-      let s = ST.loadState()
-      let now = Date().timeIntervalSince1970
-      var until = now + 30 * 60
-      if let l = s.lock { until = max(until, l.until) }
-      until = min(until, max(ST.endOfDay(), now + 30 * 60))
-      ST.mutate { st in st.overrideUntil = until }
-      ST.clearShield(note: "unlock now")
-      ST.shieldStore.clearAllSettings()
-      ST.enqueue(STEvent(kind: "unlock_now", blockId: s.lock?.blockId, note: "until \(Int(until))"))
+      ST.hardUnlock()
       await ST.flush(from: "app")
       return ScreenTimeSync.status()
     }
@@ -116,13 +110,20 @@ public final class AosScreenTimeModule: Module {
 
 /// Apple's picker in a sheet with Cancel and Done. It starts from his last choice (empty the first time).
 struct FeedPicker: View {
+  let title: String
   @State var selection: FamilyActivitySelection
   let done: (FamilyActivitySelection?) -> Void
+
+  init(title: String, selection: FamilyActivitySelection, done: @escaping (FamilyActivitySelection?) -> Void) {
+    self.title = title
+    self._selection = State(initialValue: selection)
+    self.done = done
+  }
 
   var body: some View {
     NavigationView {
       FamilyActivityPicker(selection: $selection)
-        .navigationTitle("Feed apps")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) } }
@@ -159,7 +160,10 @@ enum ScreenTimeSync {
       var s = status(); s["ok"] = false; s["error"] = "Screen Time isn't authorized yet."; return s
     }
     // tracking registered (it can be lost when the app is reinstalled)
-    if !ST.isEmpty(ST.selection()), !DeviceActivityCenter().activities.contains(ST.daily) { try? ST.startDaily() }
+    let have = DeviceActivityCenter().activities
+    for g in ST.groups where !ST.isEmpty(ST.selection(g)) && !have.contains(ST.dailyName(g)) { try? ST.startDaily(g) }
+    // an unlock window that ended while nothing ran: the lock it lifted goes back on
+    ST.endUnlockWindow()
     let (code, data) = await ST.send("/screentime/plan")
     var error: String?
     if (200..<300).contains(code), let d = data, let plan = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
@@ -178,6 +182,8 @@ enum ScreenTimeSync {
     return s
   }
 
+  static func title(_ g: String) -> String { g == "games" ? "Games" : g == "other" ? "Other distractions" : "Feed apps" }
+
   static func status() -> [String: Any] {
     let s = ST.loadState()
     let sel = ST.selection()
@@ -186,16 +192,31 @@ enum ScreenTimeSync {
     func orNull(_ v: Any?) -> Any { v ?? NSNull() }
     func lockDict(_ l: STLock?) -> Any {
       guard let l else { return NSNull() }
-      return ["reason": l.reason, "until": l.until, "source": l.source, "blockId": orNull(l.blockId), "at": l.at] as [String: Any]
+      return ["reason": l.reason, "until": l.until, "source": l.source, "blockId": orNull(l.blockId), "at": l.at,
+              "groups": l.groups ?? ["feeds"]] as [String: Any]
     }
+    var groups: [String: Any] = [:]
+    for g in ST.groups {
+      let gs = ST.selection(g)
+      let mins = s.day == today ? (g == "feeds" ? s.minutes : (s.gMinutes[g] ?? 0)) : 0
+      let last = s.day == today ? (g == "feeds" ? s.lastUsageAt : (s.gLast[g] ?? 0)) : 0
+      groups[g] = ["apps": gs?.applicationTokens.count ?? 0, "categories": gs?.categoryTokens.count ?? 0,
+                   "domains": gs?.webDomainTokens.count ?? 0, "minutes": mins, "lastUsageAt": last,
+                   "tracking": center.activities.contains(ST.dailyName(g))] as [String: Any]
+    }
+    let unlocks = ST.unlockCountToday()
     return [
       "available": true,
+      "groups": groups,
+      "unlockCount": unlocks,
+      "unlockWait": ST.unlockWait(count: unlocks),
+      "unlockWindow": ST.unlockWindowMin,
       "extensions": extensionsPresent,
       "authorization": authName(),
       "apps": sel?.applicationTokens.count ?? 0,
       "categories": sel?.categoryTokens.count ?? 0,
       "domains": sel?.webDomainTokens.count ?? 0,
-      "tracking": center.activities.contains(ST.daily),
+      "tracking": ST.groups.contains { center.activities.contains(ST.dailyName($0)) },
       "minutes": s.day == today ? s.minutes : 0,
       "lastUsageAt": s.day == today ? s.lastUsageAt : 0,
       "rejected": s.day == today ? s.rejected : 0,

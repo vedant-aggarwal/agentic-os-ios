@@ -16,7 +16,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
     let asked = s.unlockAskedAt > (s.lock?.at ?? 0) && Date().timeIntervalSince1970 - s.unlockAskedAt < 3 * 3600
     let rose = UIColor(red: 1.0, green: 0.48, blue: 0.64, alpha: 1)
     let sub = asked
-      ? "\(reason)\n\nNora ko pooch liya. Jawab dekhne ke liye Agentic OS kholo."
+      ? "\(reason)\n\nNora ko pooch liya. Ek minute baad \"Jawab dekho\" dabao."
       : reason
     return ShieldConfiguration(
       backgroundBlurStyle: .systemUltraThinMaterialDark,
@@ -24,7 +24,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
       icon: UIImage(systemName: "lock.fill")?.withTintColor(rose, renderingMode: .alwaysOriginal),
       title: ShieldConfiguration.Label(text: "Nora ne lock kiya", color: .white),
       subtitle: ShieldConfiguration.Label(text: sub, color: UIColor(white: 0.82, alpha: 1)),
-      primaryButtonLabel: ShieldConfiguration.Label(text: asked ? "Phir se poocho" : "Nora se poocho", color: UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1)),
+      primaryButtonLabel: ShieldConfiguration.Label(text: asked ? "Jawab dekho" : "Nora se poocho", color: UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1)),
       primaryButtonBackgroundColor: rose,
       secondaryButtonLabel: ShieldConfiguration.Label(text: "Close", color: .white)
     )

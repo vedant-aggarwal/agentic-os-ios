@@ -4,15 +4,29 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Block, Button, Glyph, Group, Item, Metric, Metrics, SURF, t, tint } from '@/aspects/kit';
 import { errText, LineScreen, LineTop, NORA, NORA_TEXT, useNow, useToast } from '@/line/parts';
-import { onScreenTime, screenTime, screenTimeAvailable, syncScreenTime, told, type STStatus } from '@/lib/screenTime';
+import { onScreenTime, screenTime, screenTimeAvailable, ST_GROUPS, syncScreenTime, told, type STGroup, type STGroupId, type STStatus } from '@/lib/screenTime';
 import { Chevron } from '@/today2/parts';
 import { C, F } from '@/theme';
 
 // Screen Time (route /nora/screen-time, from the card on Nora's desk and agenticos://nora/screentime): allow it, pick
-// the feed apps (nothing is picked for him), today's minutes on them, Nora's lock with the hard "Unlock now" behind a
-// 30-second wait, today's work blocks and when the phone last synced with the PC. Native: modules/screen-time.
+// three groups (feeds, games, other distractions; nothing is picked for him), today's minutes on each, Nora's lock
+// (she picks which groups) with the hard "Unlock now" behind a wait that grows with each use today, today's work
+// blocks and when the phone last synced with the PC. Native: modules/screen-time.
 
-const WAIT_S = 30;
+const WAIT_S = 30; // an older native build without unlockWait
+const GROUP: Record<STGroupId, { title: string; empty: string }> = {
+  feeds: { title: 'Feeds', empty: 'Instagram, YouTube, Snapchat, X: the apps you scroll.' },
+  games: { title: 'Games', empty: 'Any games on the phone.' },
+  other: { title: 'Other distractions', empty: 'Anything else you lose time on. Leave out work and chat apps.' },
+};
+
+/** Each group's picks and minutes (an older native build reports only the feeds, in the top-level fields). */
+function groupsOf(st: STStatus): Record<STGroupId, STGroup> {
+  if (st.groups) return st.groups;
+  const none = { apps: 0, categories: 0, domains: 0, minutes: 0, lastUsageAt: 0, tracking: false };
+  return { feeds: { apps: st.apps, categories: st.categories, domains: st.domains, minutes: st.minutes, lastUsageAt: st.lastUsageAt, tracking: st.tracking }, games: none, other: none };
+}
+const count = (g: STGroup) => g.apps + g.categories + g.domains;
 
 export function ScreenTimePage() {
   const insets = useSafeAreaInsets();
@@ -53,9 +67,10 @@ export function ScreenTimePage() {
   }
 
   const authorized = st.authorization === 'approved';
-  const picked = st.apps + st.categories + st.domains;
+  const groups = groupsOf(st);
+  const picked = ST_GROUPS.reduce((n, g) => n + count(groups[g]), 0);
   const locked = !!st.lock && st.lock.until * 1000 > now;
-  const sub = !authorized ? 'Not allowed yet' : !picked ? 'No feed apps picked yet' : locked ? 'Locked by Nora' : `${st.minutes} min on feeds today`;
+  const sub = !authorized ? 'Not allowed yet' : !picked ? 'Nothing picked yet' : locked ? 'Locked by Nora' : `${groups.feeds.minutes} min on feeds today`;
 
   return (
     <LineScreen overlay={toast.node}>
@@ -85,13 +100,18 @@ export function ScreenTimePage() {
         ) : null}
 
         {authorized ? (
-          <Block title="Feed apps" sub="The apps and categories Nora counts and locks.">
+          <Block title="What Nora watches" sub="Three groups, counted apart, so Nora sees where you go when one is locked. She locks only the groups she picks. Apple never tells her app names.">
             <Group>
-              <Item title={picked ? pickedLine(st) : 'None picked yet'}
-                sub={picked ? (st.tracking ? 'Counting now' : 'Not counting yet') : 'Pick Instagram, YouTube, Snapchat and X, or any you like.'}
-                action={<Button small kind={picked ? 'quiet' : 'accent'} color={NORA} label={picked ? 'Change' : 'Pick apps'}
-                  busy={busy === 'pick'} disabled={!!busy}
-                  onPress={() => void run('pick', screenTime.pick)} />} />
+              {ST_GROUPS.map((g) => {
+                const n = count(groups[g]);
+                return (
+                  <Item key={g} title={GROUP[g].title}
+                    sub={n ? `${pickedLine(groups[g])} · ${groups[g].tracking ? 'counting' : 'not counting yet'}` : GROUP[g].empty}
+                    action={<Button small kind={n || g !== 'feeds' ? 'quiet' : 'accent'} color={NORA} label={n ? 'Change' : 'Pick'}
+                      busy={busy === `pick-${g}`} disabled={!!busy}
+                      onPress={() => void run(`pick-${g}`, () => screenTime.pick(g))} />} />
+                );
+              })}
             </Group>
           </Block>
         ) : null}
@@ -100,10 +120,12 @@ export function ScreenTimePage() {
           <Block title="Today">
             <Group pad>
               <Metrics>
-                <Metric size="l" value={String(st.minutes)} unit="min" label="on feeds today" color={locked ? NORA : undefined} />
-                <Metric size="l" value={st.lastUsageAt ? hm(st.lastUsageAt) : '—'} label="last counted" />
+                {ST_GROUPS.filter((g) => count(groups[g])).map((g) => (
+                  <Metric key={g} size="l" value={String(groups[g].minutes)} unit="min" label={GROUP[g].title.toLowerCase()}
+                    color={locked && (st.lock?.groups ?? ['feeds']).includes(g) ? NORA : undefined} />
+                ))}
               </Metrics>
-              <Text style={t.footnote}>Counted in 5-minute steps by iOS, up to 4 hours a day.</Text>
+              <Text style={t.footnote}>Counted by iOS in steps (feeds 5 min, games 10, other 15), up to 4 hours a day each.</Text>
             </Group>
           </Block>
         ) : null}
@@ -150,7 +172,8 @@ function LockBlock({ st, now, busy, run }: { st: STStatus; now: number; busy: st
   const locked = !!l && l.until * 1000 > now;
   const waitFrom = wait && l && wait.lockAt === l.at ? wait.from : null;
   const setWaitFrom = (from: number | null) => setWait(from && l ? { from, lockAt: l.at } : null);
-  const left = waitFrom ? Math.max(0, WAIT_S - Math.floor((now - waitFrom) / 1000)) : WAIT_S;
+  const waitS = st.unlockWait ?? WAIT_S;
+  const left = waitFrom ? Math.max(0, waitS - Math.floor((now - waitFrom) / 1000)) : waitS;
   const asked = locked && st.unlockAskedAt > (l?.at ?? 0);
 
   if (!locked || !l) {
@@ -159,7 +182,7 @@ function LockBlock({ st, now, busy, run }: { st: STStatus; now: number; busy: st
       <Block title="Lock">
         <Group pad>
           <Text style={t.subhead}>Not locked.</Text>
-          {mine ? <Text style={t.footnote}>{`You unlocked it. Nora can't lock again before ${hm(st.overrideUntil)}.`}</Text> : null}
+          {mine ? <Text style={t.footnote}>{`You unlocked it until ${hm(st.overrideUntil)}. If the lock still runs then, it comes back.`}</Text> : null}
           {hers ? <Text style={t.footnote}>{`Nora unlocked it until ${hm(st.unlockUntil)}.`}</Text> : null}
           {!mine && !hers ? <Text style={t.footnote}>When Nora&apos;s focus guard trips during a work block, these apps get Apple&apos;s lock screen. Its button asks her to unlock.</Text> : null}
         </Group>
@@ -174,19 +197,22 @@ function LockBlock({ st, now, busy, run }: { st: STStatus; now: number; busy: st
           <Text style={[t.callout, s.flex]}>Nora ne lock kiya</Text>
         </View>
         <Text style={t.subhead}>{l.reason}</Text>
-        <Text style={t.footnote}>{`Until ${hm(l.until)}${l.source === 'block' ? ' (end of the block)' : ''}`}</Text>
+        <Text style={t.footnote}>{`${lockedGroups(l.groups)} until ${hm(l.until)}${l.source === 'block' ? ' (end of the block)' : ''}`}</Text>
         {asked ? <Text style={[t.footnote, { color: NORA_TEXT }]}>{`You asked Nora at ${hm(st.unlockAskedAt)}. Her answer unlocks it here.`}</Text> : null}
         {waitFrom === null ? (
-          <Button kind="quiet" label={`Unlock now (${WAIT_S} s)`} disabled={!!busy} onPress={() => setWaitFrom(Date.now())} />
+          <View style={{ gap: 6 }}>
+            <Button kind="quiet" label={`Unlock now (wait ${waitLabel(waitS)})`} disabled={!!busy} onPress={() => setWaitFrom(Date.now())} />
+            <Text style={t.footnote}>{`Opens ${st.unlockWindow ?? 10} min, then the lock comes back. Each use today makes the next wait longer${st.unlockCount ? ` (used ${st.unlockCount}× today)` : ''}. Nora hears about it.`}</Text>
+          </View>
         ) : left > 0 ? (
           <View style={s.row}>
-            <Text style={[t.subhead, s.flex, t.num]}>{`Unlock in ${left} s`}</Text>
+            <Text style={[t.subhead, s.flex, t.num]}>{`Unlock in ${left >= 60 ? `${Math.floor(left / 60)}:${pad(left % 60)}` : `${left} s`}`}</Text>
             <Button small kind="quiet" label="Cancel" onPress={() => setWaitFrom(null)} />
           </View>
         ) : (
           <View style={s.row}>
             <Button kind="danger" label="Unlock now" busy={busy === 'unlock'} disabled={!!busy}
-              onPress={() => void run('unlock', screenTime.unlockNow, 'Unlocked. Nora hears that you did.')} />
+              onPress={() => void run('unlock', screenTime.unlockNow, `Unlocked for ${st.unlockWindow ?? 10} min. Nora hears that you did.`)} />
             <Button small kind="quiet" label="Keep it locked" onPress={() => setWaitFrom(null)} />
           </View>
         )}
@@ -202,11 +228,13 @@ export function ScreenTimeCard() {
   useEffect(() => onScreenTime(setSt), []);
   useFocusEffect(useCallback(() => { setSt(screenTime.status()); }, []));
   if (!screenTimeAvailable() || !st) return null;
-  const picked = st.apps + st.categories + st.domains;
+  const groups = groupsOf(st);
+  const picked = ST_GROUPS.reduce((n, g) => n + count(groups[g]), 0);
   const locked = !!st.lock && st.lock.until * 1000 > now;
+  const extra = ST_GROUPS.filter((g) => g !== 'feeds' && groups[g].minutes).map((g) => `${groups[g].minutes} ${GROUP[g].title.toLowerCase()}`);
   const line = st.authorization !== 'approved' || !picked
     ? 'Let Nora see your feed minutes and lock them in work blocks.'
-    : `${st.minutes} min on feeds today${locked ? ' · Locked' : ''}`;
+    : `${groups.feeds.minutes} min on feeds today${extra.length ? ` · ${extra.join(' · ')}` : ''}${locked ? ' · Locked' : ''}`;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Screen Time. ${line}`} accessibilityHint="Opens Screen Time"
       onPress={() => router.push('/nora/screen-time' as Href)} style={({ pressed }) => [s.card, pressed && { backgroundColor: SURF.pressed }]}>
@@ -222,7 +250,16 @@ export function ScreenTimeCard() {
   );
 }
 
-function pickedLine(st: STStatus) {
+function lockedGroups(gs?: STGroupId[]) {
+  const names = (gs?.length ? gs : (['feeds'] as STGroupId[])).map((g) => GROUP[g].title);
+  return names.join(' + ');
+}
+
+function waitLabel(sec: number) {
+  return sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`;
+}
+
+function pickedLine(st: { apps: number; categories: number; domains: number }) {
   const parts = [st.apps ? `${st.apps} ${st.apps === 1 ? 'app' : 'apps'}` : null,
     st.categories ? `${st.categories} ${st.categories === 1 ? 'category' : 'categories'}` : null,
     st.domains ? `${st.domains} ${st.domains === 1 ? 'website' : 'websites'}` : null];

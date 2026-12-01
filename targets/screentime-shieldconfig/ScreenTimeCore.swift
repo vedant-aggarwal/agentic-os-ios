@@ -8,12 +8,19 @@
 //   on the server) and "selection" (the FamilyActivitySelection he picked). The sign-in is service "agentic-os-pc",
 //   accounts "token" and "api" (modules/shared-auth).
 //   ManagedSettingsStore "nora": the shield. The app and its extensions share named stores.
-//   DeviceActivity: "st.daily" (00:00-23:59, repeats, a threshold every 5 minutes of use), "st.lock" (a server
-//   lock's end), "st.b.<block id>" (one per work block today, a threshold at the block's feed limit).
+//   Groups (2026-12-01): "feeds" (account "selection", as before), "games" ("selection.games") and "other"
+//   ("selection.other"), each picked on its own and counted on its own, so Nora sees where he goes when one is locked
+//   and locks only the groups she chooses (the plan's lock.groups, default feeds).
+//   DeviceActivity: "st.daily" (feeds), "st.daily.games", "st.daily.other" (00:00-23:59, repeats, a threshold every
+//   5 / 10 / 15 minutes of use), "st.lock" (a server lock's end), "st.override" (the end of an unlock window, when the
+//   shield goes back on), "st.b.<block id>" (one per work block today, a threshold at the block's feed limit).
+//   Plan delivery: a silent push only reaches a running app, so the monitor extension also reads the plan on each
+//   threshold (at most once a minute) and the shield's button reads it after an ask. The lock lands within one
+//   threshold of use even with the app closed.
 //
 // Server contract (Agentic OS server, owner session):
-//   POST /screentime/events {events: [{id, ts, kind, minutes_today?, block_id?, note?}]} -> {ok, accepted}
-//   GET  /screentime/plan -> {lock: {reason, until} | null, unlock_until, blocks: [{id, start, end, label,
+//   POST /screentime/events {events: [{id, ts, kind, minutes_today?, group?, block_id?, note?}]} -> {ok, accepted}
+//   GET  /screentime/plan -> {lock: {reason, until, groups?} | null, unlock_until, blocks: [{id, start, end, label,
 //        feed_limit_min}], updated_at}
 
 import DeviceActivity
@@ -29,18 +36,20 @@ struct STEvent: Codable {
   var ts: Int
   var kind: String // usage | shield_on | shield_off | unlock_request | unlock_now | auth
   var minutes_today: Int?
+  var group: String? // usage of "games" or "other"; nil is feeds (what older builds sent)
   var block_id: String?
   var note: String?
 
-  init(kind: String, minutes: Int? = nil, blockId: String? = nil, note: String? = nil, at: Date = Date()) {
+  init(kind: String, minutes: Int? = nil, group: String? = nil, blockId: String? = nil, note: String? = nil, at: Date = Date()) {
     self.ts = Int(at.timeIntervalSince1970)
     self.kind = kind
     self.minutes_today = minutes
+    self.group = group
     self.block_id = blockId
     self.note = note
     // usage is one per threshold per day, so a repeat of the same threshold dedupes on the server too
     if kind == "usage", let minutes {
-      self.id = "st-\(ST.dayKey(at))-u\(minutes)"
+      self.id = group.map { "st-\(ST.dayKey(at))-\($0)-u\(minutes)" } ?? "st-\(ST.dayKey(at))-u\(minutes)"
     } else {
       self.id = "st-\(kind)-\(UUID().uuidString.prefix(12).lowercased())"
     }
@@ -53,6 +62,7 @@ struct STLock: Codable {
   var until: Double // unix s
   var blockId: String?
   var at: Double
+  var groups: [String]? // nil: feeds
 }
 
 struct STBlock: Codable {
@@ -88,6 +98,13 @@ struct STState: Codable {
   var lastSyncError: String?
   var planUpdatedAt: String?
   var net = STNet() // the extensions' own POSTs: did they reach the server?
+  var gMinutes: [String: Int] = [:] // games / other: today's minutes (feeds stay in minutes / fired / lastUsageAt)
+  var gFired: [String: [String]] = [:]
+  var gLast: [String: Double] = [:]
+  var unlockDay = ""
+  var unlockCount = 0 // "Unlock now" presses today: each makes the next wait longer
+  var held: STLock? // the lock an unlock window lifted, put back when the window ends
+  var lastPlanFetch: Double = 0
 
   init() {}
 
@@ -110,6 +127,13 @@ struct STState: Codable {
     lastSyncError = try c.decodeIfPresent(String.self, forKey: .lastSyncError)
     planUpdatedAt = try c.decodeIfPresent(String.self, forKey: .planUpdatedAt)
     net = try c.decodeIfPresent(STNet.self, forKey: .net) ?? STNet()
+    gMinutes = try c.decodeIfPresent([String: Int].self, forKey: .gMinutes) ?? [:]
+    gFired = try c.decodeIfPresent([String: [String]].self, forKey: .gFired) ?? [:]
+    gLast = try c.decodeIfPresent([String: Double].self, forKey: .gLast) ?? [:]
+    unlockDay = try c.decodeIfPresent(String.self, forKey: .unlockDay) ?? ""
+    unlockCount = try c.decodeIfPresent(Int.self, forKey: .unlockCount) ?? 0
+    held = try c.decodeIfPresent(STLock.self, forKey: .held)
+    lastPlanFetch = try c.decodeIfPresent(Double.self, forKey: .lastPlanFetch) ?? 0
   }
 }
 
@@ -126,6 +150,23 @@ enum ST {
   static let maxBlocks = 12 // DeviceActivity allows 20 monitored activities per app: daily + lock + 12 blocks
   static let daily = DeviceActivityName("st.daily")
   static let lockActivity = DeviceActivityName("st.lock")
+  static let overrideActivity = DeviceActivityName("st.override")
+  static let groups = ["feeds", "games", "other"]
+  static let unlockWindowMin = 10
+
+  /// Minutes between thresholds: fine for feeds, coarser for the rest (fewer events, and the lock check rides on them).
+  static func step(_ g: String) -> Int { g == "feeds" ? 5 : g == "games" ? 10 : 15 }
+  static func dailyName(_ g: String) -> DeviceActivityName { g == "feeds" ? daily : DeviceActivityName("st.daily.\(g)") }
+  static func groupOf(_ a: DeviceActivityName) -> String? {
+    if a == daily { return "feeds" }
+    let p = "st.daily."
+    guard a.rawValue.hasPrefix(p) else { return nil }
+    let g = String(a.rawValue.dropFirst(p.count))
+    return groups.contains(g) ? g : nil
+  }
+  /// The wait before "Unlock now" works: 1, 3, then 10 minutes, by how often he has used it today.
+  static func unlockWait(count: Int) -> Int { count <= 0 ? 60 : count == 1 ? 180 : 600 }
+  static func unlockCountToday() -> Int { let s = loadState(); return s.unlockDay == dayKey() ? s.unlockCount : 0 }
   static let blockPrefix = "st.b."
   static let shieldStore = ManagedSettingsStore(named: ManagedSettingsStore.Name("nora"))
 
@@ -265,14 +306,32 @@ enum ST {
     if let d = try? JSONEncoder().encode(q) { write("queue", d) }
   }
 
-  static func selection() -> FamilyActivitySelection? {
-    guard let d = read("selection") else { return nil }
+  static func selectionAccount(_ g: String) -> String { g == "feeds" ? "selection" : "selection.\(g)" }
+
+  static func selection(_ g: String = "feeds") -> FamilyActivitySelection? {
+    guard let d = read(selectionAccount(g)) else { return nil }
     return try? JSONDecoder().decode(FamilyActivitySelection.self, from: d)
   }
 
-  static func saveSelection(_ s: FamilyActivitySelection) {
-    if let d = try? JSONEncoder().encode(s) { write("selection", d) }
+  static func saveSelection(_ s: FamilyActivitySelection, group g: String = "feeds") {
+    if let d = try? JSONEncoder().encode(s) { write(selectionAccount(g), d) }
   }
+
+  /// The picked apps of these groups together (nil when none of them has any).
+  static func union(_ gs: [String]) -> FamilyActivitySelection? {
+    var out = FamilyActivitySelection()
+    var any = false
+    for g in gs {
+      guard let s = selection(g), !isEmpty(s) else { continue }
+      any = true
+      out.applicationTokens.formUnion(s.applicationTokens)
+      out.categoryTokens.formUnion(s.categoryTokens)
+      out.webDomainTokens.formUnion(s.webDomainTokens)
+    }
+    return any ? out : nil
+  }
+
+  static func anyPicked() -> Bool { groups.contains { !isEmpty(selection($0)) } }
 
   static func isEmpty(_ s: FamilyActivitySelection?) -> Bool {
     guard let s else { return true }
@@ -336,47 +395,73 @@ enum ST {
 
   // MARK: usage
 
-  /// One threshold of the daily activity ("u.<minutes>"). Thresholds can fire early or twice (iOS 26.x reports), so a
-  /// threshold counts only when it is new today, is above today's count, fits in the time since midnight, and (outside
-  /// the catch-up burst right after the schedule is registered, when past use today is replayed) the count grows no
-  /// faster than the clock. Returns the usage event, or nil when dropped.
-  static func recordUsage(minutes m: Int, at now: Date = Date()) -> STEvent? {
+  /// One threshold of a group's daily activity ("u.<minutes>"). Thresholds can fire early or twice (iOS 26.x reports),
+  /// so a threshold counts only when it is new today, is above today's count, fits in the time since midnight, and
+  /// (outside the catch-up burst right after the schedule is registered, when past use today is replayed) the count
+  /// grows no faster than the clock. Returns the usage event, or nil when dropped.
+  static func recordUsage(minutes m: Int, group g: String = "feeds", at now: Date = Date()) -> STEvent? {
     mutate { s -> STEvent? in
       let day = dayKey(now), t = now.timeIntervalSince1970
-      if s.day != day { s.day = day; s.minutes = 0; s.fired = []; s.lastUsageAt = 0; s.rejected = 0 }
+      if s.day != day {
+        s.day = day; s.minutes = 0; s.fired = []; s.lastUsageAt = 0; s.rejected = 0
+        s.gMinutes = [:]; s.gFired = [:]; s.gLast = [:]
+      }
+      let feeds = g == "feeds"
       let name = "u.\(m)"
-      if s.fired.contains(name) { s.rejected += 1; return nil }
-      if m <= s.minutes { s.fired.append(name); return nil }
+      var fired = feeds ? s.fired : (s.gFired[g] ?? [])
+      let have = feeds ? s.minutes : (s.gMinutes[g] ?? 0)
+      let last = feeds ? s.lastUsageAt : (s.gLast[g] ?? 0)
+      if fired.contains(name) { s.rejected += 1; return nil }
+      if m <= have {
+        fired.append(name)
+        if feeds { s.fired = fired } else { s.gFired[g] = fired }
+        return nil
+      }
       if m > minutesSinceMidnight(now) + 1 { s.rejected += 1; return nil }
       let catchUp = t - s.registeredAt < 180
-      if !catchUp, s.lastUsageAt > 0 {
-        let wall = t - s.lastUsageAt
-        if wall + 60 < Double(m - s.minutes) * 60 { s.rejected += 1; return nil }
+      if !catchUp, last > 0, t - last + 60 < Double(m - have) * 60 { s.rejected += 1; return nil }
+      fired.append(name)
+      if feeds {
+        s.fired = fired; s.minutes = m; s.lastUsageAt = t
+      } else {
+        s.gFired[g] = fired; s.gMinutes[g] = m; s.gLast[g] = t
       }
-      s.fired.append(name)
-      s.minutes = m
-      s.lastUsageAt = t
-      return STEvent(kind: "usage", minutes: m, at: now)
+      return STEvent(kind: "usage", minutes: m, group: feeds ? nil : g, at: now)
     }
   }
 
-  /// (Re)registers the daily activity with a threshold every 5 minutes of use of the selection.
-  static func startDaily() throws {
-    guard let sel = selection(), !isEmpty(sel) else { stopDaily(); return }
+  /// (Re)registers one group's daily activity with a threshold every step(g) minutes of use of its picked apps.
+  static func startDaily(_ g: String = "feeds") throws {
+    let name = dailyName(g)
+    let center = DeviceActivityCenter()
+    guard let sel = selection(g), !isEmpty(sel) else {
+      center.stopMonitoring([name])
+      let left = groups.contains { center.activities.contains(dailyName($0)) }
+      mutate { s in s.tracking = left }
+      return
+    }
     var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
-    for m in stride(from: stepMinutes, through: capMinutes, by: stepMinutes) {
+    for m in stride(from: step(g), through: capMinutes, by: step(g)) {
       events[DeviceActivityEvent.Name("u.\(m)")] = event(sel, minutes: m, past: true)
     }
     let schedule = DeviceActivitySchedule(intervalStart: DateComponents(hour: 0, minute: 0),
                                           intervalEnd: DateComponents(hour: 23, minute: 59), repeats: true)
-    let center = DeviceActivityCenter()
-    center.stopMonitoring([daily])
+    center.stopMonitoring([name])
     mutate { s in s.registeredAt = Date().timeIntervalSince1970; s.tracking = true }
-    try center.startMonitoring(daily, during: schedule, events: events)
+    try center.startMonitoring(name, during: schedule, events: events)
+  }
+
+  /// Every group's daily activity (an empty group's is stopped). Throws the first failure after trying them all.
+  static func startAllDaily() throws {
+    var first: Error?
+    for g in groups {
+      do { try startDaily(g) } catch { if first == nil { first = error } }
+    }
+    if let first { throw first }
   }
 
   static func stopDaily() {
-    DeviceActivityCenter().stopMonitoring([daily])
+    DeviceActivityCenter().stopMonitoring(groups.map(dailyName))
     mutate { s in s.tracking = false }
   }
 
@@ -395,18 +480,23 @@ enum ST {
   /// Shields the selection unless he pressed Unlock now or the server granted an unlock that still holds. Returns the
   /// shield_on event (queued), or nil when nothing was applied.
   @discardableResult
-  static func applyShield(reason: String, source: String, until: Double, blockId: String? = nil) -> STEvent? {
+  static func applyShield(reason: String, source: String, until: Double, blockId: String? = nil,
+                          groups gs: [String] = ["feeds"]) -> STEvent? {
     let now = Date().timeIntervalSince1970
-    guard let sel = selection(), !isEmpty(sel) else { return nil }
+    guard let sel = union(gs) else { return nil }
     let s = loadState()
     if now < s.overrideUntil || now < s.unlockUntil || until <= now { return nil }
-    if let l = s.lock, l.source == source, l.reason == reason, l.blockId == blockId, abs(l.until - until) < 1 {
+    if let l = s.lock, l.source == source, l.reason == reason, l.blockId == blockId, abs(l.until - until) < 1,
+       (l.groups ?? ["feeds"]) == gs {
       shieldOn(sel) // already recorded; make sure it is applied
       return nil
     }
     shieldOn(sel)
-    mutate { st in st.lock = STLock(source: source, reason: reason, until: until, blockId: blockId, at: now) }
-    let e = STEvent(kind: "shield_on", blockId: blockId, note: String("\(source): \(reason)".prefix(200)))
+    mutate { st in
+      st.lock = STLock(source: source, reason: reason, until: until, blockId: blockId, at: now, groups: gs)
+      st.held = nil
+    }
+    let e = STEvent(kind: "shield_on", blockId: blockId, note: String("\(source) [\(gs.joined(separator: ","))]: \(reason)".prefix(200)))
     enqueue(e)
     return e
   }
@@ -434,7 +524,7 @@ enum ST {
 
   /// Reads GET /screentime/plan and applies it: the server's lock or unlock, and today's work blocks as DeviceActivity
   /// schedules whose feed-limit threshold the monitor extension turns into a shield while the app is closed.
-  static func applyPlan(_ plan: [String: Any]) {
+  static func applyPlan(_ plan: [String: Any], full: Bool = true) {
     let now = Date().timeIntervalSince1970
     let unlockUntil = parseTime(plan["unlock_until"]) ?? 0
     var blocks: [STBlock] = []
@@ -455,13 +545,19 @@ enum ST {
     // the server's lock
     let current = loadState().lock
     if unlockUntil > now {
-      if current != nil { clearShield(note: "server unlock_until") }
+      if let current {
+        mutate { s in s.held = current }
+        clearShield(note: "server unlock_until")
+        scheduleOverrideEnd(unlockUntil)
+      }
     } else if let lock = plan["lock"] as? [String: Any] {
       let until = parseTime(lock["until"]) ?? endOfDay()
       let reason = (lock["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Focus time"
+      var gs = ((lock["groups"] as? [String]) ?? []).filter { groups.contains($0) }
+      if gs.isEmpty { gs = ["feeds"] }
       if until <= now {
         if current?.source == "server" { clearShield(note: "server lock ended") }
-      } else if applyShield(reason: reason, source: "server", until: until) != nil {
+      } else if applyShield(reason: reason, source: "server", until: until, groups: gs) != nil {
         scheduleLockEnd(until)
       }
     } else if current?.source == "server" {
@@ -472,7 +568,79 @@ enum ST {
     if let l = loadState().lock, l.source == "block", !blocks.contains(where: { $0.id == l.blockId && $0.end > now }) {
       clearShield(note: "block no longer in plan")
     }
-    registerBlocks(blocks)
+    if full { registerBlocks(blocks) }
+  }
+
+  /// Reads the plan and applies it (the lock part only when full is false: the extensions don't touch block
+  /// schedules). Returns false when the server didn't answer.
+  @discardableResult
+  static func syncPlan(from: String, timeout: TimeInterval = 6, full: Bool = false) async -> Bool {
+    _ = await flush(from: from, timeout: timeout)
+    let (code, data) = await send("/screentime/plan", timeout: timeout)
+    guard (200..<300).contains(code), let d = data,
+          let plan = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+    applyPlan(plan, full: full)
+    mutate { s in s.lastPlanFetch = Date().timeIntervalSince1970; s.lastSync = s.lastPlanFetch; s.lastSyncError = nil }
+    _ = await flush(from: from, timeout: timeout) // what applying it queued
+    return true
+  }
+
+  /// For the monitor extension: sends what is queued and, at most once a minute, reads the plan, waiting up to
+  /// `seconds` (its life ends when the callback returns).
+  static func syncPlanBlocking(from: String, seconds: TimeInterval = 5, force: Bool = false) {
+    let due = force || Date().timeIntervalSince1970 - loadState().lastPlanFetch > 60
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+      if due { _ = await ST.syncPlan(from: from, timeout: seconds / 2) } else { _ = await ST.flush(from: from, timeout: seconds) }
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + seconds + 0.5)
+  }
+
+  /// "Unlock now" (after the app's wait): the shield comes off for unlockWindowMin minutes, then the lock it lifted
+  /// goes back on (the monitor extension at st.override's end). Each press today makes the next wait longer. The
+  /// server hears unlock_now with the window's end. Returns that end.
+  @discardableResult
+  static func hardUnlock() -> Double {
+    let now = Date().timeIntervalSince1970
+    let until = now + Double(unlockWindowMin * 60)
+    let day = dayKey()
+    let lock = loadState().lock
+    mutate { st in
+      if st.unlockDay != day { st.unlockDay = day; st.unlockCount = 0 }
+      st.unlockCount += 1
+      st.overrideUntil = until
+      if let lock, lock.until > until { st.held = lock }
+    }
+    clearShield(note: "unlock now")
+    shieldStore.clearAllSettings()
+    enqueue(STEvent(kind: "unlock_now", blockId: lock?.blockId, note: "until \(Int(until))"))
+    scheduleOverrideEnd(until)
+    return until
+  }
+
+  /// An unlock window ended (the monitor extension): the held lock goes back on if it still runs.
+  static func endUnlockWindow() {
+    let now = Date().timeIntervalSince1970
+    let s = loadState()
+    guard s.lock == nil, let h = s.held, h.until > now else { return }
+    mutate { st in
+      if now >= st.overrideUntil - 60 { st.overrideUntil = 0 }
+      if now >= st.unlockUntil - 60 { st.unlockUntil = 0 }
+    }
+    if applyShield(reason: h.reason, source: h.source, until: h.until, blockId: h.blockId, groups: h.groups ?? ["feeds"]) != nil,
+       h.source == "server" {
+      scheduleLockEnd(h.until)
+    }
+  }
+
+  static func scheduleOverrideEnd(_ until: Double) {
+    let center = DeviceActivityCenter()
+    center.stopMonitoring([overrideActivity])
+    let now = Date()
+    let end = Date(timeIntervalSince1970: until)
+    guard end > now else { return }
+    try? center.startMonitoring(overrideActivity, during: schedule(min(now, end.addingTimeInterval(-15 * 60)), end, extendTo15: false))
   }
 
   /// The monitor extension removes a server shield when its time is up, app open or not.

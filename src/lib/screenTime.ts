@@ -9,7 +9,10 @@ import { currentToken } from './api';
 // a background refresh and a silent push; JS only shows the state and starts a sync when the app comes forward.
 // Times from native are unix seconds.
 
-export type STLock = { reason: string; until: number; source: 'server' | 'block'; blockId: string | null; at: number };
+export type STGroupId = 'feeds' | 'games' | 'other';
+export const ST_GROUPS: STGroupId[] = ['feeds', 'games', 'other'];
+export type STGroup = { apps: number; categories: number; domains: number; minutes: number; lastUsageAt: number; tracking: boolean };
+export type STLock = { reason: string; until: number; source: 'server' | 'block'; blockId: string | null; at: number; groups?: STGroupId[] };
 export type STBlock = { id: string; label: string; start: number; end: number; limit: number };
 export type STStatus = {
   available: boolean;
@@ -17,6 +20,10 @@ export type STStatus = {
   extensions: boolean;
   authorization: 'approved' | 'denied' | 'notDetermined';
   apps: number; categories: number; domains: number;
+  /** each group picked and counted on its own (an older build has only the feeds, in the fields above) */
+  groups?: Record<STGroupId, STGroup>;
+  /** "Unlock now" presses today, the wait before the next one works (s) and the window it opens (min) */
+  unlockCount?: number; unlockWait?: number; unlockWindow?: number;
   tracking: boolean;
   minutes: number;
   lastUsageAt: number;
@@ -41,7 +48,7 @@ export type PickResult = { changed: boolean; apps?: number; categories?: number;
 type Native = {
   status(): STStatus;
   authorize(): Promise<STStatus>;
-  pick(): Promise<PickResult>;
+  pick(group?: STGroupId): Promise<PickResult>;
   sync(): Promise<STStatus>;
   unlockNow(): Promise<STStatus>;
   stop(): Promise<STStatus>;
@@ -56,7 +63,7 @@ export const screenTimeAvailable = () => !!N;
 export const screenTime = {
   status: (): STStatus | null => { try { return N?.status() ?? null; } catch { return null; } },
   authorize: () => (N ? N.authorize() : Promise.reject(new Error('Screen Time needs the new build.'))),
-  pick: () => (N ? N.pick() : Promise.reject(new Error('Screen Time needs the new build.'))),
+  pick: (group: STGroupId = 'feeds') => (N ? N.pick(group) : Promise.reject(new Error('Screen Time needs the new build.'))),
   sync: () => (N ? N.sync() : Promise.reject(new Error('Screen Time needs the new build.'))),
   unlockNow: () => (N ? N.unlockNow() : Promise.reject(new Error('Screen Time needs the new build.'))),
   stop: () => (N ? N.stop() : Promise.reject(new Error('Screen Time needs the new build.'))),

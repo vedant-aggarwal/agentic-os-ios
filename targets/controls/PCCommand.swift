@@ -67,7 +67,8 @@ struct PCCommandControl: ControlWidget {
 }
 
 /// Everything this extension shows: the Action button control, the day widgets (TodayWidgets.swift), the Capture
-/// widget (CaptureWidget.swift), My tasks (TasksWidget.swift), a call on Nora's line (LineLive.swift) and the
+/// widget (CaptureWidget.swift), My tasks (TasksWidget.swift), Nora plan (PlanWidget.swift), the day plan activity
+/// (TodayLive.swift), a call on Nora's line (LineLive.swift) and the
 /// snoozed alarm on the lock screen (AlarmLive.swift).
 @main
 struct AgenticControls: WidgetBundle {
@@ -77,7 +78,9 @@ struct AgenticControls: WidgetBundle {
     NextTaskWidget()
     CaptureWidget()
     TasksWidget()
+    PlanWidget()
     LineLiveWidget()
+    TodayLiveWidget()
     #if canImport(AlarmKit)
     if #available(iOS 26.0, *) {
       AlarmLiveWidget()

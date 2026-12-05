@@ -94,7 +94,7 @@ public final class AosLineModule: Module {
     }
 
     Function("repostTokens") {
-      DispatchQueue.main.async { LineActivities.shared.repost() }
+      DispatchQueue.main.async { LineActivities.shared.repost(); TodayActivities.shared.repost() }
     }
   }
 }
@@ -106,6 +106,7 @@ public final class AosLineAppDelegate: ExpoAppDelegateSubscriber {
                           didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     LineNotifications.shared.start()
     LineActivities.shared.start()
+    TodayActivities.shared.start() // Nora's day plan activity (TodayNative.swift)
     return true
   }
 }

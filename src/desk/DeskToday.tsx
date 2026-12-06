@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Backdrop } from '@/components/Backdrop';
 import { Notice } from '@/components/Notice';
@@ -14,6 +14,11 @@ import { useBody } from '@/lib/body';
 import { onLink, openLink } from '@/lib/links';
 import { invalidate } from '@/lib/mod';
 import { useToday } from '@/lib/useToday';
+import { deriveToday } from '@/lib/today';
+import { myDay } from '@/aspects/kit/time';
+import { addReach, routineFlags, routineReach, useDay } from '@/today2/day';
+import { payloadFor, useMyDay } from '@/today2/when';
+import { motion } from '@/today2/motion';
 import { ChatBody } from '@/nora/NoraChat';
 import { useNora } from '@/nora/state';
 import { DayPlan } from '@/today/DayPlan';
@@ -35,7 +40,18 @@ export default function DeskToday() {
   const [entry, setEntry] = useState<HostEntry | null>(null);
   const aspect = d.view === 'today' ? null : d.view;
   const { reload, toggle: toggleTask, clearNotice } = t;
-  useEffect(() => { if (t.view) desk.setReach(t.view.reach); }, [t.view]);
+  // The day counted as the phone counts it, so both layouts say the same numbers: his day (rolls at 04:00), the tasks
+  // by lib/today's planTasks, plus the routine ticks (today2/day: shower, meals, habits...) that the phone's plan shows.
+  const liveDay = useMyDay();
+  const ready = t.state.status === 'ready' ? t.state : null;
+  const payload = useMemo(() => (ready ? payloadFor(ready.today, liveDay, null) : null), [ready, liveDay]);
+  const view = useMemo(() => (ready && payload ? deriveToday(payload, ready.life, ready.areas, myDay) : null), [ready, payload]);
+  const day = useDay({ today: payload, life: ready?.life ?? null, areas: ready?.areas ?? [], body: b.body });
+  const routine = routineReach(routineFlags(day, day.gymCounted));
+  const routineKey = JSON.stringify(routine);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reach = useMemo(() => (view ? addReach(view.reach, routine) : {}), [view, routineKey]);
+  useEffect(() => { if (view) desk.setReach(reach); }, [view, reach]);
 
   const toggle = useCallback(async (id: string) => { await toggleTask(id); invalidate('/mod/mission/'); invalidate('/mod/growth/'); }, [toggleTask]);
   const closeAspect = useCallback(() => { desk.open('today'); setEntry(null); void reload(); }, [reload]);
@@ -76,7 +92,7 @@ export default function DeskToday() {
 
   if (t.state.status === 'loading') return <View style={s.screen} />;
   if (t.state.status === 'signedOut') return <SignIn onDone={t.reload} />;
-  if (t.state.status === 'error' || !t.view) {
+  if (t.state.status === 'error' || !view) {
     return (
       <View style={[s.screen, s.center]}>
         <Text style={s.errTitle}>Today didn&apos;t load</Text>
@@ -86,7 +102,7 @@ export default function DeskToday() {
     );
   }
 
-  const v = t.view;
+  const v = view;
   const noraOpen = d.nora ?? width >= NORA_SIDE_MIN;
   const mainW = width - SIDEBAR_W - (noraOpen ? NORA_W : 0);
   const pageW = Math.min(mainW - 48, PAGE_MAX);
@@ -101,7 +117,8 @@ export default function DeskToday() {
           <AspectPane key={aspect} aspect={aspect} width={pageW} height={height} entry={entry} onEntryDone={doneEntry}
             onClose={closeAspect} onOpen={openAspect} onNotice={setLocal} onBack={onBack} />
         ) : (
-          <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator>
+          // the gym figure moves only while on screen (today2/motion): it measures again as the page scrolls
+          <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator scrollEventThrottle={100} onScroll={() => motion.scrolled()}>
             <View style={[s.head, { width: pageW }]}>
               <View style={{ flex: 1 }}>
                 <Text style={s.date}>{v.dateLabel}</Text>
@@ -113,11 +130,11 @@ export default function DeskToday() {
               </Pressable>
             </View>
             <View style={[s.heroCard, { width: pageW }]}>
-              <Hero view={v} top={0} topBar={0} active={!aspect} width={pageW} />
+              <Hero view={v} reach={reach} top={0} topBar={0} active={!aspect} width={pageW} />
             </View>
             <View style={[s.plan, { width: pageW }]}>
               <NowCard moment={v.moment} onDone={toggle} />
-              <DayPlan sections={v.sections} body={b.body} onToggle={toggle} onOpen={openLink} onWater={water} />
+              <DayPlan sections={v.sections} routine={routine} body={b.body} onToggle={toggle} onOpen={openLink} onWater={water} />
               {empty ? <Text style={s.emptyText}>Nothing due today or carried over. Add tasks with agentos on the PC.</Text> : null}
             </View>
           </ScrollView>

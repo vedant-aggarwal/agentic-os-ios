@@ -1,19 +1,17 @@
 import type { GestureResponderEvent } from 'react-native';
-import type { OrcaState, ProjectCard } from '../types';
+import type { ProjectCard, T3State } from '../types';
 
-// The Work page's design slots. A design draws the page's head (title, Orca status, the usage limits), may lay an
+// The Work page's design slots. A design draws the page's head (the title and T3 Code's status line), may lay an
 // ambient layer behind the list, and may restyle section headers and Active project tiles. Rows, cards, sheets and
 // all behaviour stay shared (src/work/ui). Vedant picked Liquid (src/work/variants/liquid) on 2026-11-24; Orbit,
 // Terminal, Editorial and the earlier design are in commit 725749c.
 
 export type HeaderProps = {
-  /** Orca's agents and usage; null until the PC answers. `orca.up` false: Orca isn't running on the PC. */
-  orca: OrcaState | null;
-  /** Why Orca's state couldn't be read, when it couldn't. */
-  orcaError: string | null;
-  /** Tap on the Orca status: a notice says what Orca is doing. */
-  onOrcaPress: () => void;
-  /** What waits on him and what runs right now (app jobs and Orca agents), and how many projects are Active. */
+  /** T3 Code's threads on the PC; null until the PC answers. `t3.status.running` false: T3 isn't open there. */
+  t3: T3State | null;
+  /** Why T3's state couldn't be read, when it couldn't. */
+  t3Error: string | null;
+  /** What waits on him and what runs right now (app jobs and T3 threads), and how many projects are Active. */
   counts: { needs: number; live: number; active: number };
 };
 
@@ -22,7 +20,7 @@ export type SectionHeaderProps = {
 };
 
 export type TileProps = {
-  project: ProjectCard; orcaWorking: number; orcaWaiting: number;
+  project: ProjectCard;
   onPress: () => void; onLongPress: (e: GestureResponderEvent) => void;
 };
 

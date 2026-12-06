@@ -83,10 +83,11 @@ export const noraUi = {
     set({ call: { ...o, seq: ++seq } });
   },
   closeCall: () => set({ call: null }),
-  /** Volume down held: chat opens recording a voice note... */
+  /** A voice note to her: chat opens recording one... (no trigger calls this since the volume buttons stopped driving
+   *  the app in 5.2.0) */
   voiceNote: () => { if (!s.call) set({ chat: true, mic: s.mic + 1, micSend: s.micSend }); },
-  /** ...and let go: the take stops and goes to her. */
+  /** ...and the take stops and goes to her. */
   voiceNoteSend: () => { if (!s.call) set({ micSend: s.micSend + 1 }); },
-  /** Is a call up (volume down shouldn't ring her again)? */
+  /** Is a call up (so she isn't rung a second time)? */
   inCall: () => !!s.call,
 };

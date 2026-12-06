@@ -138,6 +138,13 @@ export function clock(sec: number) {
 }
 
 /** A call's length in words: "2 min", "under a minute". */
+/** Hermes's internal tags ("[Cron delivery: …]", "[You (Nora) sent Vedant this …]", run refs, queue stamps), in case an
+ *  older PC still sends them inside a message. The PC drops them and splits stacked messages (server/nora-hermes-chat.ts). */
+export function withoutTags(s: string) {
+  return s.replace(/^\[(?:You \(Nora\) sent Vedant this[^\]\n]*|(?:Webhook|Cron) delivery:[^\]\n]*|ref [^\]\n]*|queued [^\]\n]*)\]\s*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function callLength(sec: number | undefined) {
   if (!sec || sec < 60) return 'under a minute';
   const m = Math.round(sec / 60);

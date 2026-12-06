@@ -30,25 +30,22 @@ const native = Platform.OS === 'ios' ? requireOptionalNativeModule<Calls>('AosCa
 
 export const callsAvailable = () => !!native;
 
-// A call owns the mic. Dictation (GPT takes in lib/gpt.ts, the volume buttons' Wispr in lib/wispr.ts, the keyboard's
-// mic, the PC mic sheet) never starts while one is up, and a take in progress stops when one starts. A call is up while
-// Nora's call screen is (src/nora/state.ts says so) or the system call screen has its audio on (answered on the lock
-// screen, before the app knows). The relay switching the audio session at either end moves the output volume, which
-// the volume buttons read as presses: a short grace after the call keeps those from starting dictation.
-const GRACE_MS = 2500;
-let callScreen = false, callAudio = false, callOffAt = 0;
+// A call owns the mic. Dictation (GPT takes in lib/gpt.ts, Wispr in lib/wispr.ts, the keyboard's mic, the PC mic
+// sheet) never starts while one is up, and a take in progress stops when one starts. A call is up while Nora's call
+// screen is (src/nora/state.ts says so) or the system call screen has its audio on (answered on the lock screen,
+// before the app knows).
+let callScreen = false, callAudio = false;
 const callSubs = new Set<(on: boolean) => void>();
 const callOn = () => callScreen || callAudio;
 function callChanged(was: boolean) {
   const on = callOn();
   if (on === was) return;
-  if (!on) callOffAt = Date.now();
   for (const fn of callSubs) { try { fn(on); } catch {} }
 }
 /** Nora's call screen opened or closed (src/nora/state.ts). */
 export function setCallScreen(on: boolean) { const was = callOn(); callScreen = on; callChanged(was); }
-/** True while a call holds the mic, and for a moment after it ends. */
-export function callHoldsMic() { return callOn() || Date.now() - callOffAt < GRACE_MS; }
+/** True while a call holds the mic. */
+export function callHoldsMic() { return callOn(); }
 /** Runs `fn(true)` when a call starts and `fn(false)` when it ends. Returns the unsubscribe. */
 export function onCallChange(fn: (on: boolean) => void): () => void {
   callSubs.add(fn);

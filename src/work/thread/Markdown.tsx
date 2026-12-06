@@ -112,7 +112,7 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
     <View style={s.codeBox}>
       <View style={s.codeHead}>
         <Text style={s.codeLang}>{lang || 'Code'}</Text>
-        <Press accessibilityLabel="Copy code" hitSlop={8} style={s.copyBtn} onPress={() => { copy(text); }}>
+        <Press accessibilityLabel="Copy code" style={s.copyBtn} onPress={() => { copy(text); }}>
           {copied
             ? <Sym name="checkmark" size={13} color={C.muted} fallback={<IcCheck size={13} color={C.muted} />} />
             : <Sym name="doc.on.doc" size={13} color={C.muted} fallback={<IcCopy size={13} color={C.muted} />} />}
@@ -182,9 +182,9 @@ const s = StyleSheet.create({
     borderRadius: 12, borderCurve: 'continuous', backgroundColor: 'rgba(0,0,0,0.28)', overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.10)',
   },
-  codeHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, paddingRight: 4, height: 32 },
+  codeHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, paddingRight: 4, height: 44 },
   codeLang: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.faint },
-  copyBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, paddingHorizontal: 8 },
+  copyBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 44, paddingHorizontal: 10 },
   copyText: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.muted },
   codeScroll: { paddingHorizontal: 12, paddingBottom: 12 },
   codeText: { fontFamily: MONO, fontSize: 12, lineHeight: 18, color: C.textSoft },

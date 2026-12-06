@@ -4,7 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { ReduceMotion, useAnimatedStyle, withSpring, withTiming } from 'react-native-reanimated';
 import { Check, Plus } from '@/components/Icons';
 import type { BodyToday } from '@/lib/body';
-import type { Row, Section } from '@/lib/today';
+import type { AspectProgress, Row, Section } from '@/lib/today';
 import { ASPECT_COLOR, C, F, SPRING } from '@/theme';
 import { GymCard } from './GymCard';
 import { Pictogram } from './Pictogram';
@@ -14,6 +14,9 @@ const SHOWN = 3; // carried-over tasks shown before "Show more"
 
 type Props = {
   sections: Section[];
+  /** The routine ticks per aspect (today2/day routineReach), added to each head's count so it says what the phone's
+   *  section ring says. */
+  routine?: AspectProgress;
   body: BodyToday | null;
   onToggle: (id: string) => void;
   /** Opens a section page on one of its parts: 'body', 'body/gym' (src/lib/links.ts lists them). */
@@ -25,7 +28,7 @@ type Props = {
  * The day's plan, one part per aspect in life-wheel order. Body leads with the workout, water and protein. Each part
  * opens its section where the same thing lives: the head opens the page, the gym card Gym, water and protein Diet.
  */
-export function DayPlan({ sections, body, onToggle, onOpen, onWater }: Props) {
+export function DayPlan({ sections, routine = {}, body, onToggle, onOpen, onWater }: Props) {
   const parts = sections.slice();
   if (body && !parts.some((x) => x.key === 'body')) {
     parts.unshift({ key: 'body', label: 'Body', color: ASPECT_COLOR.body, done: 0, total: 0, rows: [], carried: [] });
@@ -35,7 +38,7 @@ export function DayPlan({ sections, body, onToggle, onOpen, onWater }: Props) {
     <View style={s.wrap}>
       {parts.map((sec) => (
         <View key={sec.key} style={s.section}>
-          <Head sec={sec} onOpen={sec.key === 'none' ? undefined : () => onOpen(sec.key)} />
+          <Head sec={sec} extra={sec.key === 'none' ? undefined : routine[sec.key]} onOpen={sec.key === 'none' ? undefined : () => onOpen(sec.key)} />
           {sec.key === 'body' && body ? (
             <>
               <GymCard body={body} onOpen={() => onOpen('body/gym')} />
@@ -52,8 +55,9 @@ export function DayPlan({ sections, body, onToggle, onOpen, onWater }: Props) {
   );
 }
 
-function Head({ sec, onOpen }: { sec: Section; onOpen?: () => void }) {
-  const right = sec.total ? `${sec.done} of ${sec.total}` : sec.carried.length ? `${sec.carried.length} carried over` : '';
+function Head({ sec, extra, onOpen }: { sec: Section; extra?: { done: number; total: number }; onOpen?: () => void }) {
+  const done = sec.done + (extra?.done ?? 0), total = sec.total + (extra?.total ?? 0);
+  const right = total ? `${done} of ${total}` : sec.carried.length ? `${sec.carried.length} carried over` : '';
   return (
     <Pressable accessibilityRole={onOpen ? 'button' : 'header'} accessibilityLabel={`${sec.label}${right ? `, ${right}` : ''}`}
       disabled={!onOpen} onPress={onOpen} style={({ pressed }) => [s.head, pressed && { opacity: 0.6 }]}>
@@ -103,8 +107,8 @@ function TaskLine({ row, first, onToggle }: { row: Row; first: boolean; onToggle
       <Pictogram title={row.title} aspect={row.aspect} color={color} done={done} />
       <View style={[s.mid, !first && s.rule]}>
         <View style={s.words}>
-          <Text numberOfLines={2} style={[s.title, done && { color: C.faint }]}>{row.title}</Text>
-          <Text numberOfLines={1} style={[s.sub, row.rightStrong && { color: C.textSoft }]}>{row.sub ? `${row.right}, ${row.sub}` : row.right}</Text>
+          <Text style={[s.title, done && { color: C.faint }]}>{row.title}</Text>
+          <Text style={[s.sub, row.rightStrong && { color: C.textSoft }]}>{row.sub ? `${row.right}, ${row.sub}` : row.right}</Text>
         </View>
         <View style={[s.ring, { borderColor: done ? color : `${color}80` }]}>
           <Animated.View style={[s.ringFill, { backgroundColor: color }, fill]}><Check /></Animated.View>

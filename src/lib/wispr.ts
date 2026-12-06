@@ -1,29 +1,22 @@
-import { requireOptionalNativeModule } from 'expo';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { api, ApiError } from './api';
 import { callHoldsMic, onCallChange } from './calls';
-import { type DictateTo, gptAvailable, micMoving, useGptRecorder } from './gpt';
+import { type DictateTo, gptAvailable, useGptRecorder } from './gpt';
 
-// The phone's volume buttons drive Wispr Flow on the PC (server: POST /pc/keys).
-//   Hold volume up                 hold Wispr's talk keys; let go and it stops and pastes
-//   Press volume down              call Nora (the `nora` handlers; nothing goes to the PC)
-//   Hold volume down               a voice note to Nora: it records while held and sends when let go
-//   Hold up, then tap down         turns the hold into hands-free (the PC mic screen's orb also toggles it)
-//   Any volume press in hands-free stops it
-// Command mode (the PC agent) starts from the Action button control instead; see targets/controls.
-// Source 'phone' is GPT: the same controls record with this phone's mic instead, and the PC transcribes the clip
-// with the Codex app's dictation (gpt.ts), types it, and presses Enter if it ended with "press enter".
-// iOS reports a held button as a step now and then auto-repeat steps, never a release, so a release is the
-// steps stopping: QUIET_FIRST after a lone step, QUIET_REPEAT once repeats have started.
-// A call owns the mic and the volume buttons (lib/calls.ts): while one is up nothing here listens or starts, so the
-// buttons set the call's volume, and a call starting stops whatever was going.
+// Wispr Flow on the PC, driven from the PC mic sheet's on-screen controls (server: POST /pc/keys).
+//   Hold Talk                      hold Wispr's talk keys; let go and it stops and pastes
+//   Tap the orb                    hands-free on or off
+// The phone's volume buttons drive nothing: watching them meant resetting the system volume after every press, which
+// pinned the phone's volume at 50%. Command mode (the PC agent) starts from the Action button control; see
+// targets/controls. Source 'phone' is GPT: the same controls record with this phone's mic instead, and the PC
+// transcribes the clip with the Codex app's dictation (gpt.ts), types it, and presses Enter if it ended with
+// "press enter". A call owns the mic (lib/calls.ts): while one is up nothing here starts, and a call starting stops
+// whatever was going.
 // A take says "Sent to PC" only once the PC has answered each of its key presses ("Sending" until then). A press
 // that doesn't get there, or isn't answered within ANSWER_IN, ends the take as "PC not reached" with an error buzz,
 // at once even mid-hold: the keep-alive stops and the PC is told to let go.
-const QUIET_FIRST = 650;
-const QUIET_REPEAT = 320;
 const BEAT = 2000; // keep-alive while holding; the PC lets go by itself after 6 s without one
 const SENT_FOR = 1600; // how long "Sent" stays up
 const FAILED_FOR = 4000; // how long "PC not reached" stays up
@@ -31,20 +24,17 @@ const ANSWER_IN = 6000; // a key press the PC hasn't answered by then didn't rea
 
 export type Phase = 'idle' | 'listening' | 'handsfree' | 'sending' | 'sent' | 'failed' | 'command' | 'transcribing';
 export type MicSource = 'pc' | 'phone';
-type Native = { start(): void; stop(): void; addListener(e: 'onPress', cb: (p: { button: 'up' | 'down' }) => void): { remove(): void } };
-const native = Platform.OS === 'ios' ? requireOptionalNativeModule<Native>('VolumeButtons') : null;
-export const volumeButtonsAvailable = !!native;
 
 type Action = 'ptt-down' | 'ptt-up' | 'handsfree' | 'stop' | 'beat' | 'cmd-down' | 'cmd-up' | 'say-down' | 'say-up' | 'cmd-lock' | 'cmd-toggle';
 const haptic = (s: Haptics.ImpactFeedbackStyle) => { if (Platform.OS !== 'web') Haptics.impactAsync(s).catch(() => {}); };
 const buzz = () => { if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {}); };
 
-/** What volume down does: a press calls Nora, a hold records a voice note to her (holdStart, then holdEnd). */
+/** Unused: volume down used to call Nora. Kept only so older callers still compile. */
 export type NoraKeys = { tap: () => void; holdStart: () => void; holdEnd: () => void };
 
-export function useWispr(enabled: boolean, nora?: NoraKeys) {
-  const noraRef = useRef(nora);
-  noraRef.current = nora;
+// Both arguments are ignored (they used to switch the volume buttons on and say what volume down did).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function useWispr(_enabled?: boolean, _keys?: NoraKeys) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [since, setSince] = useState(0); // when the phase began
@@ -54,9 +44,8 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
   const [sourceNote, setSourceNote] = useState<string | null>(null);
   // gesture state, read and written only in handlers and timers
   const g = useRef({
-    mode: 'idle' as 'idle' | 'ptt' | 'hfHeld' | 'handsfree' | 'stopHeld' | 'cmd' | 'cmdHf' | 'noraWait' | 'noraHold',
-    ticks: [] as number[], t0: 0, // this press sequence's step times, ms from its first step
-    steps: 0, quiet: null as ReturnType<typeof setTimeout> | null, beat: null as ReturnType<typeof setInterval> | null,
+    mode: 'idle' as 'idle' | 'ptt' | 'handsfree' | 'cmd' | 'cmdHf',
+    beat: null as ReturnType<typeof setInterval> | null,
     sent: null as ReturnType<typeof setTimeout> | null, // ends "Sent" or "PC not reached"
     // the take: which one (an answer that comes late belongs to the take it was for), whether one of its presses
     // didn't reach the PC, how many still wait for the PC's answer, and whether its last press has gone
@@ -73,11 +62,11 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
   const recording = useRef(false);
 
   // Presses a key on the PC: null once it got there, else why not (no answer within ANSWER_IN counts as not).
-  const reach = useCallback(async (action: Action, ticks?: number[]): Promise<string | null> => {
+  const reach = useCallback(async (action: Action): Promise<string | null> => {
     let late: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        api('/pc/keys', { method: 'POST', body: ticks ? { action, ticks } : { action } }),
+        api('/pc/keys', { method: 'POST', body: { action } }),
         new Promise((_, no) => { late = setTimeout(() => no(new ApiError(0, "Your PC didn't answer in time.")), ANSWER_IN); }),
       ]);
       return null;
@@ -88,17 +77,16 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
     }
   }, []);
   // A press outside a take's own (the keep-alive, command mode, letting go): its error shows under the orb.
-  const send = useCallback(async (action: Action, ticks?: number[]) => {
-    const e = await reach(action, ticks);
+  const send = useCallback(async (action: Action) => {
+    const e = await reach(action);
     if (e) setError(e);
     else if (action !== 'beat' && !g.current.dead) setError(null); // a failed take keeps saying why
   }, [reach]);
 
   const clearTimers = useCallback(() => {
     const st = g.current;
-    if (st.quiet) clearTimeout(st.quiet);
     if (st.beat) clearInterval(st.beat);
-    st.quiet = null; st.beat = null;
+    st.beat = null;
   }, []);
 
   // How the take went, for a moment.
@@ -112,7 +100,7 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
   const toIdle = useCallback((after: 'idle' | 'sending' | 'sent' | 'failed' = 'idle') => {
     const st = g.current;
     clearTimers();
-    st.mode = 'idle'; st.steps = 0;
+    st.mode = 'idle';
     if (after !== 'sending') st.take += 1;
     setLocked(false);
     if (after === 'sent' || after === 'failed') outcome(after); else show(after);
@@ -124,7 +112,7 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
   // Lets go of whatever the PC may still hold for a take that is over, quietly.
   const letGo = useCallback(() => { api('/pc/keys', { method: 'POST', body: { action: 'stop' } }).catch(() => {}); }, []);
   // A press of this take didn't reach the PC: "PC not reached" and an error buzz now. A hold still going ends when it
-  // is let go (endTalk, or the hands-free hold's quiet); hands-free ends here.
+  // is let go (endTalk); hands-free ends here.
   const lost = useCallback(() => {
     const st = g.current;
     if (st.dead) return;
@@ -137,11 +125,11 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
     else show('failed');
   }, [letGo, outcome, toIdle, show]);
   // Sends a press of this take. `last`: it ends the take, which says "Sent to PC" once the PC has answered them all.
-  const press = useCallback((action: Action, ticks?: number[], last = false) => {
+  const press = useCallback((action: Action, last = false) => {
     const st = g.current, n = st.take;
     st.pending += 1;
     if (last) st.over = true;
-    void reach(action, ticks).then((e) => {
+    void reach(action).then((e) => {
       if (n !== st.take) return;
       st.pending -= 1;
       if (st.dead) return; // it has said so, with the first press's reason
@@ -169,7 +157,7 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
       .catch((e) => { setError(e instanceof ApiError ? e.message : String(e?.message ?? "Couldn't reach your PC.")); toIdle(); });
   }, [rec, toIdle, clearTimers, show]);
 
-  // ---- the actions, shared by the volume buttons and the on-screen controls ----
+  // ---- the actions behind the on-screen controls ----
   const startTalk = useCallback(() => {
     const st = g.current;
     if (st.mode !== 'idle' || callHoldsMic()) return;
@@ -188,31 +176,30 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
     haptic(Haptics.ImpactFeedbackStyle.Light);
     if (gpt.current) { gptFinish('type'); return; }
     if (st.dead) { toIdle('failed'); return; } // it said so when the press failed, and told the PC to let go
-    press('ptt-up', st.ticks.length ? st.ticks : undefined, true);
+    press('ptt-up', true);
     toIdle('sending');
   }, [press, toIdle, gptFinish]);
 
-  const handsFree = useCallback((held: boolean) => {
+  const handsFree = useCallback(() => {
     const st = g.current;
     if (callHoldsMic()) return;
-    // a hold the PC never got doesn't become hands-free: a volume hold ends when let go, one locked on screen ends now
-    if (st.mode === 'ptt' && st.dead) { if (!held) toIdle('failed'); return; }
+    // a hold the PC never got doesn't become hands-free: it ends now
+    if (st.mode === 'ptt' && st.dead) { toIdle('failed'); return; }
     clearTimers();
     if (st.mode === 'idle') begin();
     if (gpt.current) { if (!recording.current) gptStart(); }
     else press('handsfree');
-    st.mode = held ? 'hfHeld' : 'handsfree';
+    st.mode = 'handsfree';
     show('handsfree');
     haptic(Haptics.ImpactFeedbackStyle.Heavy);
   }, [clearTimers, toIdle, begin, press, show, gptStart]);
 
-  const stopHandsFree = useCallback((held: boolean) => {
+  const stopHandsFree = useCallback(() => {
     const st = g.current;
     haptic(Haptics.ImpactFeedbackStyle.Light);
     if (gpt.current) gptFinish('type');
     else if (st.dead) toIdle('failed');
-    else { press('stop', undefined, true); toIdle('sending'); }
-    if (held) st.mode = 'stopHeld'; // swallow the rest of this press
+    else { press('stop', true); toIdle('sending'); }
   }, [press, toIdle, gptFinish]);
 
   // ---- command mode ----
@@ -235,101 +222,20 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
     const st = g.current;
     if (st.mode !== 'cmd') return;
     if (gpt.current) { haptic(Haptics.ImpactFeedbackStyle.Light); gptFinish('agent'); return; }
-    send(follow ? 'say-up' : 'cmd-up', st.ticks.length ? st.ticks : undefined);
+    send(follow ? 'say-up' : 'cmd-up');
     haptic(Haptics.ImpactFeedbackStyle.Light);
     toIdle();
   }, [send, toIdle, gptFinish]);
 
-  // ---- volume steps ----
-  const onStep = useCallback((button: 'up' | 'down') => {
-    const st = g.current;
-    // another part of the app opening or closing the mic moves the volume too (a dictation in Nora's chat or the
-    // capture panel): those are not presses, and never ring Nora or start the PC's dictation. Our own take is exempt,
-    // since a held talk lives on its repeat steps.
-    if (!recording.current && st.mode === 'idle' && micMoving()) return;
-    if (callHoldsMic()) return; // the call's own volume, or its audio session switching at either end
-    const now = Date.now();
-    if (st.mode === 'idle') { st.t0 = now; st.ticks = []; }
-    if (st.ticks.length < 60) st.ticks.push(now - st.t0);
-    st.steps += 1;
-    const quietAfter = (ms: number, fn: () => void) => {
-      if (st.quiet) clearTimeout(st.quiet);
-      st.quiet = setTimeout(() => { st.quiet = null; fn(); }, ms);
-    };
-    // the hold that turned into hands-free is let go: hands-free goes on, unless the PC never got it
-    const heldHf = () => { if (st.dead) toIdle('failed'); else st.mode = 'handsfree'; };
-    switch (st.mode) {
-      case 'idle':
-        st.steps = 1;
-        if (button === 'up') {
-          startTalk();
-          quietAfter(QUIET_FIRST, endTalk);
-        } else {
-          // volume down: a lone step is a press (call Nora); auto-repeat steps mean it is held (a voice note)
-          st.mode = 'noraWait';
-          haptic(Haptics.ImpactFeedbackStyle.Medium);
-          quietAfter(QUIET_FIRST, () => { st.mode = 'idle'; st.steps = 0; noraRef.current?.tap(); });
-        }
-        break;
-      case 'noraWait':
-        if (button !== 'down') break;
-        st.mode = 'noraHold';
-        haptic(Haptics.ImpactFeedbackStyle.Heavy);
-        noraRef.current?.holdStart();
-        quietAfter(QUIET_REPEAT, () => { st.mode = 'idle'; st.steps = 0; haptic(Haptics.ImpactFeedbackStyle.Light); noraRef.current?.holdEnd(); });
-        break;
-      case 'noraHold':
-        if (button !== 'down') break;
-        quietAfter(QUIET_REPEAT, () => { st.mode = 'idle'; st.steps = 0; haptic(Haptics.ImpactFeedbackStyle.Light); noraRef.current?.holdEnd(); });
-        break;
-      case 'ptt':
-        if (button === 'down') { handsFree(true); quietAfter(QUIET_FIRST, heldHf); }
-        else quietAfter(st.steps > 1 ? QUIET_REPEAT : QUIET_FIRST, endTalk);
-        break;
-      case 'cmdHf':
-        break;
-      case 'cmd':
-        if (button === 'up') quietAfter(st.steps > 1 ? QUIET_REPEAT : QUIET_FIRST, () => endCommand(false));
-        break;
-      case 'hfHeld':
-        quietAfter(QUIET_REPEAT, heldHf);
-        break;
-      case 'handsfree':
-        stopHandsFree(true);
-        quietAfter(QUIET_FIRST, () => { st.mode = 'idle'; st.steps = 0; });
-        break;
-      case 'stopHeld':
-        quietAfter(QUIET_REPEAT, () => { st.mode = 'idle'; st.steps = 0; });
-        break;
-    }
-  }, [startTalk, endTalk, handsFree, stopHandsFree, endCommand, toIdle]);
-
   // A call started: let go of whatever was going (a GPT take is still saved), and stop listening until it ends.
-  const [callUp, setCallUp] = useState(false);
   const { cancel: recCancel } = rec;
   useEffect(() => onCallChange((on) => {
-    setCallUp(on);
     if (!on) return;
     const st = g.current;
     if (recording.current) { recording.current = false; recCancel(); }
-    else if (st.mode === 'ptt' || st.mode === 'hfHeld' || st.mode === 'handsfree' || st.mode === 'cmd' || st.mode === 'cmdHf') send('stop');
+    else if (st.mode !== 'idle') send('stop');
     toIdle(); // and a take still waiting for the PC's answer no longer shows it
   }), [recCancel, send, toIdle]);
-
-  // Listen only while asked to, the app is in front and no call is up.
-  useEffect(() => {
-    if (!native || !enabled || callUp) return;
-    let on = false;
-    const sub = native.addListener('onPress', (p) => onStep(p.button));
-    const sync = (state: string | null | undefined) => {
-      const want = state === 'active';
-      if (want && !on) { native.start(); on = true; }
-      if (!want && on) { native.stop(); on = false; }
-    };
-    sync(AppState.currentState);
-    const app = AppState.addEventListener('change', sync);
-    return () => { app.remove(); sub.remove(); if (on) native.stop(); };
-  }, [enabled, onStep, callUp]);
 
   // Leaving with a hold still on lets it go.
   useEffect(() => () => {
@@ -340,12 +246,12 @@ export function useWispr(enabled: boolean, nora?: NoraKeys) {
 
   const toggleHandsFree = useCallback(() => {
     const st = g.current;
-    if (st.mode === 'handsfree') stopHandsFree(false);
-    else if (st.mode === 'idle' || st.mode === 'ptt') handsFree(false);
+    if (st.mode === 'handsfree') stopHandsFree();
+    else if (st.mode === 'idle' || st.mode === 'ptt') handsFree();
   }, [handsFree, stopHandsFree]);
 
   // The Talk button in the command view: hold to say more to the agent.
-  const sayIn = useCallback(() => { g.current.ticks = []; startCommand(true); }, [startCommand]);
+  const sayIn = useCallback(() => startCommand(true), [startCommand]);
   const sayOut = useCallback(() => endCommand(true), [endCommand]);
   // Slid up while holding Talk: the PC turns the hold into hands-free, so he can let go and keep talking.
   const sayLock = useCallback(() => {

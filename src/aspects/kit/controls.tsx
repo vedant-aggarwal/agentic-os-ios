@@ -229,16 +229,18 @@ export function Row({ title, sub, left, right, onPress, onToggle, done, chevron,
 
 // ── inputs ──────────────────────────────────────────────────────────────────────────────────────────────────
 /** Two to four views of one thing (Week, Month, Year). Not for navigation between unrelated places. */
-export function Segmented<K extends string>({ options, value, onChange, wrap }: {
+export function Segmented<K extends string>({ options, value, onChange, wrap, tall }: {
   options: readonly { key: K; label: string }[]; value: K; onChange: (key: K) => void; wrap?: StyleProp<ViewStyle>;
+  /** 44 pt segments (the plain ones are 32): for a screen whose filters are its main control, like the call log. */
+  tall?: boolean;
 }) {
   return (
-    <View accessibilityRole="tablist" style={[s.segments, wrap]}>
+    <View accessibilityRole="tablist" style={[s.segments, tall && s.segmentsTall, wrap]}>
       {options.map((o) => {
         const on = o.key === value;
         return (
           <Pressable key={o.key} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: on }}
-            onPress={() => { if (!on) { haptic.tick(); onChange(o.key); } }} style={[s.segment, on && s.segmentOn]}>
+            onPress={() => { if (!on) { haptic.tick(); onChange(o.key); } }} style={[s.segment, tall && s.segmentTall, on && s.segmentOn]}>
             <Text numberOfLines={1} style={[s.segmentText, on && { color: C.text }]}>{o.label}</Text>
           </Pressable>
         );
@@ -312,6 +314,8 @@ const s = StyleSheet.create({
   rowTitle: { fontFamily: F.medium, fontSize: 16, lineHeight: 24, color: C.text },
   segments: { flexDirection: 'row', height: 40, borderRadius: 20, padding: 4, backgroundColor: SURF.card },
   segment: { flex: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  segmentsTall: { height: 52, borderRadius: 26 },
+  segmentTall: { borderRadius: 22 },
   segmentOn: { backgroundColor: SURF.pressed },
   segmentText: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.muted },
   stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },

@@ -17,9 +17,9 @@ const ENGINE: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
 export const resolvedEngine = (r: ResolvedItem) => ENGINE[r.engine] ?? r.engine.charAt(0).toUpperCase() + r.engine.slice(1);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** "Claude · Orca · 6 turns", and "continued" once a new job carried it on. */
+/** "Claude · App job · 6 turns", and "continued" once a new job carried it on. */
 export function resolvedLine(r: ResolvedItem) {
-  return [resolvedEngine(r), r.kind === 'orca' ? 'Orca' : 'App job', r.turns ? plural(r.turns, 'turn') : null, r.continuedIn.length ? 'continued' : null]
+  return [resolvedEngine(r), 'App job', r.turns ? plural(r.turns, 'turn') : null, r.continuedIn.length ? 'continued' : null]
     .filter(Boolean).join(' · ');
 }
 

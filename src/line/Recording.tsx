@@ -150,10 +150,10 @@ const s = StyleSheet.create({
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
   player: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   play: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: C.text },
-  track: { height: 32, justifyContent: 'center' },
+  track: { height: 44, justifyContent: 'center' },
   rail: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.16)', overflow: 'hidden' },
   fill: { height: 4, backgroundColor: C.text },
-  knob: { position: 'absolute', top: 9, width: 14, height: 14, borderRadius: 7, backgroundColor: C.text },
-  knobDown: { top: 7, width: 18, height: 18, borderRadius: 9 },
+  knob: { position: 'absolute', top: 15, width: 14, height: 14, borderRadius: 7, backgroundColor: C.text },
+  knobDown: { top: 13, width: 18, height: 18, borderRadius: 9 },
   times: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -2 },
 });

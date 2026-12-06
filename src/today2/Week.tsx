@@ -55,8 +55,8 @@ export function WeekView({ day, live, liveCount, tasks, waterTarget, todayHasBod
               style={[st.row, on && st.rowOn, isToday && st.rowToday]}>
               <View style={ahead ? st.later : undefined}><Ring parts={[{ color: C.text, done: ahead ? 0 : d.done, total: d.total }]} /></View>
               <View style={st.text}>
-                <Text style={[st.day, ahead && { color: C.muted }]} numberOfLines={1}>{WD[weekday(d.day)]}</Text>
-                <Text style={[t.small, t.num]} numberOfLines={1}>{relative ? `${shortDay(d.day)} · ${word}` : shortDay(d.day)}</Text>
+                <Text style={[st.day, ahead && { color: C.muted }]}>{WD[weekday(d.day)]}</Text>
+                <Text style={[t.small, t.num]}>{relative ? `${shortDay(d.day)} · ${word}` : shortDay(d.day)}</Text>
               </View>
               <Text style={[st.count, t.num, ahead && { color: C.faint }]}>{count}</Text>
             </Press>

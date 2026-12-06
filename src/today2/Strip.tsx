@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import { Pressable, type ScrollView as RNScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 // gesture handler's, so a drag along the cards keeps them and never turns Today's day (DaySwipe)
 import { ScrollView } from 'react-native-gesture-handler';
-import Animated, { Easing, FadeInRight, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, FadeInRight, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Check } from '@/components/Icons';
 import { haptic, SURF, t, tint } from '@/aspects/kit/tokens';
 import { Pictogram } from '@/today/Pictogram';
 import { useSwipeBlock } from './DaySwipe';
+import { type MotionBox, useMotion } from './motion';
 import { C, F, type AspectKey } from '@/theme';
 
 // The day under the hero, in two lines.
@@ -32,7 +33,7 @@ const istHour = (ms: number) => new Date(ms + IST).getUTCHours();
 
 const PAD = 16, GAP = 8;
 const RAIL_H = 54, TRACK_Y = 22, TRACK_H = 10, PILL_W = 46;
-const CARD_H = 64, CARD_W = 148;
+const CARD_H = 64, CARD_W = 184; // wide enough that a time and a short title sit whole on two or three lines
 /** A free stretch shorter than this before the next block gets no card of its own: the next block is "now". */
 const MIN_FREE = 15 * MIN;
 /** An open routine point (wake up not logged) stays the current card this long after its time. */
@@ -212,9 +213,9 @@ export function NowStrip({ items, night = [], now, day0, onCamera, onType, onPic
           onScroll={(e) => onScroll(e.nativeEvent.contentOffset.x)}
           onScrollBeginDrag={() => { setTouched(true); setFlash(null); if (idle.current) clearTimeout(idle.current); }}
           onScrollEndDrag={() => comeBack()} onMomentumScrollEnd={() => { if (touched) comeBack(); }}
-          contentContainerStyle={{ paddingHorizontal: PAD, gap: GAP, height: CARD_H }}>
+          contentContainerStyle={{ paddingHorizontal: PAD, gap: GAP, minHeight: CARD_H }}>
           {cards.map((c, i) => (
-            <Animated.View key={c.key} entering={FadeInRight.delay(Math.min(Math.abs(i - cur), 5) * 50).duration(360).reduceMotion(ReduceMotion.System)}>
+            <Animated.View key={c.key} style={s.cardWrap} entering={FadeInRight.delay(Math.min(Math.abs(i - cur), 5) * 50).duration(360).reduceMotion(ReduceMotion.System)}>
               {c.kind === 'free'
                 ? <FreeCard c={c} now={now} w={i === cur ? curW : CARD_W} />
                 : <ItemCard it={c.it} now={now} w={i === cur ? curW : CARD_W} current={i === cur}
@@ -265,11 +266,11 @@ function ItemCard({ it, now, w, current, next, flash, onPress }: {
       <View style={[s.cardText, (it.done || running) && { paddingRight: running ? 4 : 34 }]}>
         <View style={s.titleRow}>
           {live ? <LiveDot color={c} /> : null}
-          <Text numberOfLines={1} style={[s.cap, (current || next) && { color: current ? c : C.textSoft }]}>{cap}</Text>
+          <Text style={[s.cap, (current || next) && { color: current ? c : C.textSoft }]}>{cap}</Text>
         </View>
         <View style={s.titleRow}>
           {it.nora ? <View style={s.noraDot} /> : null}
-          <Text numberOfLines={1} style={[s.title, it.done && { color: C.muted }]}>{it.title}</Text>
+          <Text style={[s.title, it.done && { color: C.muted }]}>{it.title}</Text>
         </View>
       </View>
       {running ? <Countdown color={c} left={it.end! - now} share={(it.end! - now) / (it.end! - it.start)} /> : null}
@@ -288,9 +289,9 @@ function FreeCard({ c, now, w }: { c: Extract<Card, { kind: 'free' }>; now: numb
       <View style={s.cardText}>
         <View style={s.titleRow}>
           <LiveDot color="#FFFFFF" />
-          <Text numberOfLines={1} style={[s.cap, { color: C.textSoft }]}>{cap}</Text>
+          <Text style={[s.cap, { color: C.textSoft }]}>{cap}</Text>
         </View>
-        <Text numberOfLines={1} style={s.title}>{title}</Text>
+        <Text style={s.title}>{title}</Text>
       </View>
       {elapsed > 0 ? <View style={[s.progress, { width: `${elapsed * 100}%`, backgroundColor: 'rgba(255,255,255,0.45)' }]} /> : null}
     </View>
@@ -321,31 +322,42 @@ function Sky({ w, X, day0 }: { w: number; X: (ms: number) => number; day0: numbe
   );
 }
 
-/** A soft glow that breathes round the block running now. */
+/** A soft glow that breathes round the block running now; still while off screen or Today isn't in front. */
 function Pulse({ color }: { color: string }) {
   const reduce = useReducedMotion();
+  const box = useRef<MotionBox>(null);
+  const on = useMotion(box) && !reduce;
   const v = useSharedValue(0.5);
   useEffect(() => {
-    if (reduce) return;
+    if (!on) { cancelAnimation(v); v.set(0.7); return; }
     v.set(withRepeat(withSequence(
       withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.sin) }),
       withTiming(0.35, { duration: 1100, easing: Easing.inOut(Easing.sin) })), -1));
-  }, [reduce, v]);
+    return () => cancelAnimation(v);
+  }, [on, v]);
   const st = useAnimatedStyle(() => ({ opacity: v.value }));
-  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 3, boxShadow: `0 0 10px 1px ${tint(color, 0.85)}` }, st]} />;
+  return (
+    <View ref={box} pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Animated.View style={[StyleSheet.absoluteFill, { borderRadius: 3, boxShadow: `0 0 10px 1px ${tint(color, 0.85)}` }, st]} />
+    </View>
+  );
 }
 
-/** The small dot before "Now" that beats like a live indicator. */
+/** The small dot before "Now" that beats like a live indicator; a plain dot while off screen or Today isn't in front. */
 function LiveDot({ color }: { color: string }) {
   const reduce = useReducedMotion();
-  const v = useSharedValue(0);
+  const box = useRef<MotionBox>(null);
+  const on = useMotion(box) && !reduce;
+  const v = useSharedValue(1);
   useEffect(() => {
-    if (reduce) return;
+    if (!on) { cancelAnimation(v); v.set(1); return; }
+    v.set(0);
     v.set(withRepeat(withTiming(1, { duration: 1600, easing: Easing.out(Easing.quad) }), -1));
-  }, [reduce, v]);
+    return () => cancelAnimation(v);
+  }, [on, v]);
   const ring = useAnimatedStyle(() => ({ opacity: 0.6 * (1 - v.value), transform: [{ scale: 1 + v.value * 1.6 }] }));
   return (
-    <View style={s.liveDot}>
+    <View ref={box} style={s.liveDot}>
       <Animated.View style={[s.liveRing, { backgroundColor: color }, ring]} />
       <View style={[s.liveCore, { backgroundColor: color }]} />
     </View>
@@ -374,7 +386,7 @@ function Wash({ color, w }: { color: string; w: number }) {
   const id = `wash${color.slice(1, 7)}`;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <Svg width={w} height={CARD_H}>
+      <Svg width={w} height="100%">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0" stopColor={color} stopOpacity={0.3} />
@@ -382,7 +394,7 @@ function Wash({ color, w }: { color: string; w: number }) {
             <Stop offset="1" stopColor={color} stopOpacity={0.04} />
           </LinearGradient>
         </Defs>
-        <Rect x={0} y={0} width={w} height={CARD_H} fill={`url(#${id})`} />
+        <Rect x={0} y={0} width={w} height="100%" fill={`url(#${id})`} />
       </Svg>
     </View>
   );
@@ -401,14 +413,14 @@ function Fade({ side, w }: { side: 'left' | 'right'; w: number }) {
   const id = `sf-${side}`;
   return (
     <View pointerEvents="none" style={[s.fade, side === 'left' ? { left: 0 } : { right: 0 }, { width: w }]}>
-      <Svg width={w} height={CARD_H}>
+      <Svg width={w} height="100%">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="1" y2="0">
             <Stop offset="0" stopColor={C.scene} stopOpacity={side === 'left' ? 1 : 0} />
             <Stop offset="1" stopColor={C.scene} stopOpacity={side === 'left' ? 0 : 1} />
           </LinearGradient>
         </Defs>
-        <Rect x={0} y={0} width={w} height={CARD_H} fill={`url(#${id})`} />
+        <Rect x={0} y={0} width={w} height="100%" fill={`url(#${id})`} />
       </Svg>
     </View>
   );
@@ -461,9 +473,11 @@ const s = StyleSheet.create({
   },
   pillText: { fontFamily: F.semibold, fontSize: 11, lineHeight: 14, color: C.scene, ...t.num },
   hourText: { position: 'absolute', top: TRACK_Y + TRACK_H + 6, width: 24, textAlign: 'center', ...t.caption, fontSize: 11, lineHeight: 14, ...t.num },
-  rowWrap: { height: CARD_H, marginHorizontal: -PAD },
+  rowWrap: { minHeight: CARD_H, marginHorizontal: -PAD },
+  // grows past CARD_H when a title or time needs more lines: every word and number stays whole at 390 pt
+  cardWrap: { alignSelf: 'stretch' },
   card: {
-    height: CARD_H, borderRadius: 16, backgroundColor: SURF.card, borderWidth: 1, borderColor: 'transparent',
+    flex: 1, minHeight: CARD_H, paddingVertical: 8, borderRadius: 16, backgroundColor: SURF.card, borderWidth: 1, borderColor: 'transparent',
     overflow: 'hidden', flexDirection: 'row', alignItems: 'center',
   },
   past: { opacity: 0.45 },
@@ -475,8 +489,8 @@ const s = StyleSheet.create({
   count: { width: 34, height: 34, marginRight: 12, alignItems: 'center', justifyContent: 'center' },
   countText: { position: 'absolute', fontFamily: F.semibold, fontSize: 10, lineHeight: 12, color: C.text, ...t.num },
   cardText: { flex: 1, paddingLeft: 10, paddingRight: 12, gap: 2 },
-  cap: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.faint, ...t.num },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  cap: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.faint, flexShrink: 1, ...t.num },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1 },
   title: { fontFamily: F.medium, fontSize: 15, lineHeight: 20, color: C.text, flexShrink: 1 },
   noraDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#F0457A' },
   check: {
@@ -486,7 +500,7 @@ const s = StyleSheet.create({
   progress: { position: 'absolute', left: 0, bottom: 0, height: 3 },
   fade: { position: 'absolute', top: 0, bottom: 0 },
   cam: {
-    width: 40, height: 40, borderRadius: 20, marginTop: 0,
+    width: 44, height: 44, borderRadius: 22, marginTop: 0,
     backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center', justifyContent: 'center',
   },

@@ -20,13 +20,10 @@
 //   POST   /jobs/:id/revert                { turn }
 //   GET    /work/feed                      SSE: "change" (FeedChange), keep-alive comments every 15 s
 //   GET    /engines/health                 -> EngineHealth
-//   GET    /work/orca                      -> OrcaState  (ETag) the Orca app's agents and Claude/Codex usage
-//   GET    /orca/agents/:id?limit=         -> OrcaRead   one Orca agent's conversation, newest last
-//   POST   /orca/agents/:id/prompt         { text, force? } -> { ok }  428 cold cache, 409 working, 501 a chat tab
-//   POST   /orca/launch                    { agent, folder, prompt } -> { agent: OrcaAgent | null, outcome }
-//   POST   /work/resolve                   { kind, id, force? } -> ResolveResult   409 while it works (force resolves anyway)
+//   GET    /t3/threads                     -> T3State    (ETag) T3 Code's working threads and the ones waiting on him
+//   POST   /work/resolve                   { kind: 'job', id, force? } -> ResolveResult   409 while it works (force resolves anyway)
 //   GET    /work/resolved/:id              -> ResolvedRead   the saved chat, oldest first
-//   POST   /work/resolved/:id/continue     ContinueResolved -> { item, job?, agent?, where }   a new job that carries it on
+//   POST   /work/resolved/:id/continue     ContinueResolved -> { item, job, where }   a new job that carries it on
 //
 // Writes from the phone carry an `Idempotency-Key` header, so a replayed offline write never doubles.
 
@@ -90,7 +87,9 @@ export type PermDetail = { form?: FormQuestion[]; html?: string };
 export type JobEvent =
   | { seq: number; type: 'user'; text: string; at: string }
   | { seq: number; type: 'assistant' | 'thought'; text: string; at: string }
-  | { seq: number; type: 'tool'; id: string; title: string; kind?: string; status: 'pending' | 'in_progress' | 'completed' | 'failed'; locations?: string[]; output?: string; at: string }
+  | { seq: number; type: 'tool'; id: string; title: string; kind?: string; status: 'pending' | 'in_progress' | 'completed' | 'failed'; locations?: string[]; output?: string;
+      /** Thread pages carry the end of a long output only: this many characters before it were left out (it starts with "…"). */
+      outputCut?: number; at: string }
   | { seq: number; type: 'plan'; entries: { content: string; status: 'pending' | 'in_progress' | 'completed' }[]; at: string }
   | { seq: number; type: 'permission'; requestId: string; title: string; kind: string; options: PermOption[]; decided?: string; at: string;
       form?: FormQuestion[]; permission?: PermDetail }
@@ -144,46 +143,36 @@ export type NewJob = {
 export type FeedChange =
   | { kind: 'job'; id: string; project: string | null; job: JobBrief }
   | { kind: 'need'; id: string; project: string | null; need: NeedItem | null }
-  | { kind: 'idea' | 'task' | 'project'; id: string; project: string | null }
-  | { kind: 'orca'; id: '*'; project: null };
+  | { kind: 'idea' | 'task' | 'project'; id: string; project: string | null };
 
 export type EngineHealth = Record<Engine, { ok: boolean; detail: string | null; checkedAt: string }>;
 
-// ---- Orca: the agent app on his PC, where jobs also run and where he watches them on the desktop ----
-export type CacheState = { state: 'warm' | 'cold' | 'none'; lastAt: string | null; warmUntil: string | null; ttlMin: number };
-/** An agent in Orca. `state`: working, blocked (a permission), waiting (a question), done. Only terminal agents take replies from the phone. */
-export type OrcaAgent = {
-  id: string; kind: 'chat' | 'terminal'; agent: string; state: string; title: string; last: string | null;
-  workspace: string | null; path: string | null; project: string | null; updatedAt: string | null; cache: CacheState;
+// ---- T3 Code: the agent app on his PC. Read-only here: the phone shows what works and what waits, never sends ----
+/** One T3 thread. needs_you: it asked a question or wants an approval. */
+export type T3Thread = {
+  id: string; title: string; project: string | null; status: 'working' | 'needs_you'; updatedAt: string | null;
+  /** The newest message in it, one paragraph, ~280 characters at most. */
+  lastMessage: string | null; lastRole: 'user' | 'assistant' | null;
+  /** Started by another thread (a delegated task). */
+  subagent: boolean;
 };
-export type UsageWindow = { usedPercent: number; resetsAt: string | null; reset: string | null };
-export type ProviderUsage = {
-  status: string; plan: string | null; error: string | null; at: string | null;
-  session: UsageWindow | null; weekly: UsageWindow | null; extra: { label: string; window: UsageWindow }[];
-};
-export type OrcaUsage = { claude: ProviderUsage | null; codex: ProviderUsage | null; at: string };
-export type OrcaState = { up: boolean; error: string | null; agents: OrcaAgent[]; usage: OrcaUsage | null; at: string };
-export type OrcaEntry = { kind: 'message' | 'tool'; role: 'user' | 'assistant' | null; text: string | null; name: string | null; state: string | null };
-export type OrcaRead = { agent: OrcaAgent; entries: OrcaEntry[]; state: string; limited: boolean };
-/** stop: end its turn. allow / deny: answer its permission prompt. show: bring it up in Orca on the PC. end: close its tab. */
-export type OrcaControl = 'stop' | 'allow' | 'deny' | 'show' | 'end';
-export type OrcaLaunch = { agent?: 'claude' | 'codex'; folder: string; prompt: string; model?: string | null; effort?: string | null };
+export type T3State = { status: { running: boolean; working: number; needsYou: number }; threads: T3Thread[]; error: string | null; at: string };
 
-// ---- Resolved: jobs and Orca agents he swiped away. The PC saved each chat first, so it can be read or carried on ----
+// ---- Resolved: jobs he swiped away. The PC saved each chat first, so it can be read or carried on ----
 export type ResolvedItem = {
-  id: string; kind: 'job' | 'orca';
-  /** The job id (j12) or Orca session id it was. */
+  id: string; kind: 'job';
+  /** The job id it was (j12). */
   ref: string;
   title: string; engine: string; project: string | null; folder: string | null;
   /** The agent's own Claude Code or Codex session and transcript file, when the PC found them. */
   sessionId: string | null; transcript: string | null;
   chatFile: string; turns: number; last: string | null;
   updatedAt: string | null; resolvedAt: string;
-  /** Its tab on the PC closed (Orca) or its process stopped (job). */
+  /** Its process stopped. */
   closed: boolean;
-  continuedIn: { kind: 'job' | 'orca'; id: string; at: string }[];
+  continuedIn: { kind: 'job'; id: string; at: string }[];
 };
 export type ResolvedTurn = { role: 'user' | 'assistant' | 'tool' | 'note'; text: string };
 export type ResolvedRead = { item: ResolvedItem; turns: ResolvedTurn[] };
 export type ResolveResult = { item: ResolvedItem; closed: boolean; note: string | null };
-export type ContinueResolved = { text?: string; engine?: Engine; where?: 'orca' | 'app'; perm?: Perm; folder?: string | null };
+export type ContinueResolved = { text?: string; engine?: Engine; perm?: Perm; folder?: string | null };

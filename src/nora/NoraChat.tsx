@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, clock, Empty, Failed, Glyph, IconButton, Press, Skeleton, SURF, t, tint } from '@/aspects/kit';
 import { Linked } from '@/components/Linked';
 import { useReveal } from '@/components/Reveal';
-import { callLength, type NoraMessage } from '@/lib/nora';
+import { callLength, withoutTags, type NoraMessage } from '@/lib/nora';
 import { C } from '@/theme';
 import { picSource, splitAttached, useAttach } from './attach';
 import { Composer, Dots, NGlyph, NORA, TopRow } from './parts';
@@ -76,7 +76,8 @@ export function ChatBody({ open, mic, micSend = 0, replyTo, onClose = noraUi.clo
     return () => clearTimeout(id);
   }, [open, mic, startDictation]);
   useEffect(() => { if (!open) cancelDictation(); }, [open, cancelDictation]);
-  // volume down let go: the voice note stops and is sent as it is (still recording? it waits for the take to start)
+  // a voice note's send (noraUi.voiceNoteSend): the take stops and is sent as it is (still recording? it waits for the
+  // take to start)
   const sentSeen = useRef(micSend);
   const sendRef = useRef<(t: string) => void>(() => {});
   const { stop: stopDictation } = dict;
@@ -266,7 +267,7 @@ function Message({ m, name, error, onRetry, onUndo, onUndoDid, onAnswer }: {
         </View>
         {w === 'running' ? (
           <View style={s.busyIn}><Dots /><Text style={t.small}>Writing up what you covered</Text></View>
-        ) : <Text selectable style={t.body}><Linked text={m.text} /></Text>}
+        ) : <Text selectable style={t.body}><Linked text={withoutTags(m.text)} /></Text>}
         {(m.meta?.actions ?? []).map((a) => <Change key={a} label={a} undone={false} />)}
       </View>
     );
@@ -275,7 +276,7 @@ function Message({ m, name, error, onRetry, onUndo, onUndoDid, onAnswer }: {
   const askOpen = ask && ['asked', 'calling', 'scheduled'].includes(ask.status);
   return (
     <View style={s.hers}>
-      <View style={s.herBubble}><Text selectable style={t.body}><Linked text={m.text} /></Text></View>
+      <View style={s.herBubble}><Text selectable style={t.body}><Linked text={withoutTags(m.text)} /></Text></View>
       {(m.meta?.changes ?? []).map((c) => <Change key={`c${c.id}`} label={c.label} undone={c.undone} onUndo={() => onUndo(c.id)} />)}
       {(m.meta?.did ?? []).map((x) => (
         <Change key={x.id} label={x.title} undone={x.undone} onUndo={x.undo ? () => onUndoDid(x.id) : undefined} />
@@ -304,7 +305,7 @@ const s = StyleSheet.create({
   mine: { alignItems: 'flex-end', gap: 4, paddingLeft: 48 },
   bubble: { backgroundColor: SURF.raised, borderRadius: 20, borderCurve: 'continuous', paddingHorizontal: 16, paddingVertical: 8 },
   pending: { opacity: 0.6 },
-  failed: { minHeight: 32, justifyContent: 'center' },
+  failed: { minHeight: 44, justifyContent: 'center' },
   hers: { gap: 8, paddingRight: 32, alignItems: 'flex-start' },
   herBubble: {
     backgroundColor: 'rgba(255,255,255,0.035)', borderRadius: 20, borderTopLeftRadius: 6, borderCurve: 'continuous',
@@ -314,7 +315,7 @@ const s = StyleSheet.create({
   pic: { width: 112, height: 112, borderRadius: 16, backgroundColor: SURF.track },
   picOne: { width: 220, height: 220 },
   starts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', paddingHorizontal: 24, marginTop: 16 },
-  starter: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: SURF.line, backgroundColor: SURF.row },
+  starter: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: SURF.line, backgroundColor: SURF.row },
   drop: {
     position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, margin: 12, borderRadius: 24, borderWidth: 2, borderStyle: 'dashed', borderColor: tint(NORA, 0.6),
     backgroundColor: 'rgba(9,10,14,0.85)', alignItems: 'center', justifyContent: 'center', gap: 8,
@@ -326,9 +327,9 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: SURF.line,
   },
   callHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  change: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
+  change: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   struck: { textDecorationLine: 'line-through', color: C.faint },
-  undo: { minHeight: 36, minWidth: 44, paddingHorizontal: 8, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: SURF.card },
+  undo: { minHeight: 44, minWidth: 44, paddingHorizontal: 10, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: SURF.card },
   answer: { alignSelf: 'flex-start' },
   offline: { textAlign: 'center', paddingVertical: 4 },
   ringWrap: { paddingTop: 8 },
@@ -337,5 +338,5 @@ const s = StyleSheet.create({
     backgroundColor: tint(NORA, 0.1), borderWidth: StyleSheet.hairlineWidth, borderColor: tint(NORA, 0.3),
   },
   replying: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 4 },
-  replyX: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8 },
+  replyX: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
 });

@@ -447,7 +447,7 @@ const s = StyleSheet.create({
   noraActs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   replyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   replyInput: {
-    flex: 1, height: 40, paddingHorizontal: 12, borderRadius: 20, fontFamily: F.regular, fontSize: 15, color: C.text, backgroundColor: 'rgba(255,255,255,0.06)',
+    flex: 1, height: 44, paddingHorizontal: 12, borderRadius: 22, fontFamily: F.regular, fontSize: 15, color: C.text, backgroundColor: 'rgba(255,255,255,0.06)',
   },
   acts: { flexDirection: 'row', paddingHorizontal: 8, paddingTop: 12 },
   act: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 2 },
@@ -458,7 +458,7 @@ const s = StyleSheet.create({
   days: { gap: 8, paddingHorizontal: 16 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   aspect: {
-    height: 32, paddingHorizontal: 12, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 6,
+    height: 44, paddingHorizontal: 14, borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 6,
     backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.10)',
   },
   aspectText: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.textSoft },

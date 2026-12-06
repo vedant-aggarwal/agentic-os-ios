@@ -59,7 +59,7 @@ export function linkFor(payload: Record<string, unknown> | null | undefined): st
   return 'agenticos://today';
 }
 
-/** Opens a tapped link: a route (job, Orca agent, Projects hub), a screen on Today or a sheet (src/lib/links.ts). */
+/** Opens a tapped link: a route (job, Projects hub), a screen on Today or a sheet (src/lib/links.ts). */
 export function openTapped(url: string) {
   openLink(url);
 }

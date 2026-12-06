@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { haptic } from '@/aspects/kit/tokens';
 import { untilRead } from '@/capture/Capture';
 import { focusFrame, type FrameId } from '@/capture/moments';
 import { Toast } from '@/capture/parts';
 import { takePhoto } from '@/capture/shoot';
 import type { BodyToday } from '@/lib/body';
+import { DEMO } from '@/lib/demo';
+import { useGet } from '@/lib/mod';
 import type { Area, AspectProgress, LifePayload, TodayPayload } from '@/lib/today';
 import { ASPECT_COLOR, C, type AspectKey } from '@/theme';
 import { openTask } from '@/work/bus';
@@ -42,6 +44,7 @@ export function TodayToast({ toast, bottom }: { toast: ToastState; bottom: numbe
   );
 }
 
+const GYM = /(gym|workout|lift|train)/i;
 const atHm = (day: string, hmv: string) => Date.parse(`${day}T${hmv}:00+05:30`);
 
 /** "Morning Gym (Lifting & Mobility - 1.5h)": the words before the bracket are the title, the bracket the sub line
@@ -67,7 +70,17 @@ export function TodayPlan({ today, life, areas, body, say, hide, onOpen, onToggl
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { onRoutine?.(routine); }, [routineKey, onRoutine]);
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { const iv = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(iv); }, []);
+  // The plan's clock shows minutes, so it turns over once a minute, on the minute (a redraw of the whole plan each
+  // time); not while the app is in the background, and at once on coming back.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      timer = setTimeout(() => { if (AppState.currentState === 'active') setNow(Date.now()); arm(); }, 60_000 - (Date.now() % 60_000) + 50);
+    };
+    arm();
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') setNow(Date.now()); });
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, []);
 
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -113,6 +126,15 @@ export function TodayPlan({ today, life, areas, body, say, hide, onOpen, onToggl
     }
     return { items: out, night };
   }, [today, life, wakeHm, day, day0, day1, gymDone, body]);
+
+  // At the gym now: Nora's plan has a gym block on (GET /plan/today, server/day-plan.ts), or the strip's gym block (the
+  // calendar's, or the body plan's session time) covers now. Only then does the gym card's figure move. The plan is read
+  // only on a day with a session still to do.
+  const plan = useGet<{ blocks?: { kind: string; title: string; start: number; end: number }[] }>(
+    DEMO || !d.live || body?.state !== 'planned' ? null : '/plan/today');
+  const inGym = d.live && (body?.state === 'live'
+    || (plan.data?.blocks ?? []).some((b) => (b.kind === 'gym' || GYM.test(b.title)) && b.start * 1000 <= now && now < b.end * 1000)
+    || items.some((i) => (i.id === 'gym' || (i.id.startsWith('e:') && GYM.test(i.title))) && i.end != null && i.start <= now && now < i.end));
 
   const pick = useCallback((it: StripItem) => {
     haptic.tick();
@@ -165,7 +187,7 @@ export function TodayPlan({ today, life, areas, body, say, hide, onOpen, onToggl
     <>
       {/* the strip is about now: on another day the plan stands alone */}
       {d.live ? <NowStrip items={items} night={night} now={now} day0={day0} onCamera={() => { void smart(); }} onType={() => setTyping(mealNow())} onPick={pick} /> : null}
-      <Plan d={d} body={body} now={now} onOpen={onOpen} onToggleTask={onToggleTask} onCancelTask={onCancelTask} onRestoreTask={onRestoreTask}
+      <Plan d={d} body={body} inGym={inGym} now={now} onOpen={onOpen} onToggleTask={onToggleTask} onCancelTask={onCancelTask} onRestoreTask={onRestoreTask}
         onTypeMeal={setTyping} say={say} hide={hide} onHome={onHome} />
       <MealText meal={typing} onClose={() => setTyping(null)} onSubmit={(m, text) => { void typeMeal(m, text); }} />
     </>

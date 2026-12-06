@@ -3,7 +3,7 @@ import { ticksOn, type BodyCheck } from '@/capture/data';
 import { MEAL_SLOT, type FrameId } from '@/capture/moments';
 import { myDay } from '@/aspects/kit/time';
 import { useCollection, type Doc } from '@/lib/mod';
-import type { Task } from '@/lib/today';
+import { planTasks, type Task } from '@/lib/today';
 import { DEFAULT_MORNING, DEFAULT_NIGHT, routineFlags, type CheckId, type FlagSrc, type RoutineDoc, type Workout } from './day';
 
 // The week at a glance (Today pinched out): each day's ticks and tasks, done against planned, counted by the same
@@ -59,10 +59,10 @@ export function useWeekTally(days: string[], o: { tasks: Task[]; waterTarget: nu
         gymDone: (workouts ?? []).some((w) => w.date === day && w.status === 'done'),
       };
       const flags = Object.values(routineFlags(f, day === live ? todayHasBody : true)).flat();
-      // tasks as the day's plan counts them (lib/today): open ones due that day, and those done that day that had a date
-      const open = mine.filter((x) => (x.status === 'todo' || x.status === 'doing') && x.due === day).length;
-      const done = mine.filter((x) => x.status === 'done' && !!x.completedAt && x.due != null && myDay(x.completedAt) === day).length;
-      return { day, done: flags.filter(Boolean).length + done, total: flags.length + open + done };
+      // tasks as the day's plan counts them (lib/today planTasks): open ones due that day, and those done that day that had a date
+      const plan = planTasks(mine, day, myDay);
+      const done = plan.filter((x) => x.status === 'done').length;
+      return { day, done: flags.filter(Boolean).length + done, total: flags.length + plan.length };
     });
   }, [days, tasks, waterTarget, todayHasBody, checks, sessions, journal, sits, soulDays, readings, meals, workouts, settings]);
 }

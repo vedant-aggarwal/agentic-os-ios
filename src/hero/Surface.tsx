@@ -1,7 +1,10 @@
 import { type ComponentRef, type Ref, useImperativeHandle, useRef } from 'react';
 import { StyleSheet, TurboModuleRegistry, View } from 'react-native';
-import { SCENE_HTML } from './sceneHtml';
 import type { SceneMsg, SurfaceHandle } from './types';
+
+// The scene page (hero-scene/build.mjs) with three.js and its rock maps inside it, shipped as an asset: the WebView
+// opens it from the app itself, so it needs no network.
+const SCENE = require('./scene.html');
 
 // The 3D scene runs in a WebView (WebGL). react-native-webview needs its native part the moment it loads, so it is
 // loaded only when the installed build has it; older builds keep the drawn crystals.
@@ -22,7 +25,7 @@ export function Surface({ ref, onMessage }: { ref: Ref<SurfaceHandle>; onMessage
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       <WebView
         ref={web}
-        source={{ html: SCENE_HTML }}
+        source={SCENE}
         originWhitelist={['*']}
         style={s.web}
         containerStyle={s.web}

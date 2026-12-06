@@ -118,16 +118,18 @@ export function Tick({ done, cancelled, color, size = 26, label, onPress, onDoub
       accessibilityState={{ checked: done, disabled: !!disabled }} accessibilityHint={cancelled ? 'Brings it back' : undefined}
       accessibilityActions={onDouble && !cancelled ? [{ name: 'cancel', label: 'Cancel for today' }] : undefined}
       onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'cancel') onDouble?.(); }}
-      hitSlop={9} disabled={disabled} onPress={press} onLongPress={onLongPress} delayLongPress={400}>
+      // the touch box is 44 pt round the ring, its extra pulled back by a negative margin so the row's layout is unchanged
+      style={{ padding: Math.max(0, (44 - size) / 2), margin: -Math.max(0, (44 - size) / 2) }}
+      disabled={disabled} onPress={press} onLongPress={onLongPress} delayLongPress={400}>
       {ring}
     </Pressable>
   );
 }
 
 // ── row ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-export function Row({ title, sub, subColor, done, cancelled, color, onTick, onCancel, onRestore, onHold, onPress, right, first, tickLabel, lines = 1, children, tickDisabled }: {
+export function Row({ title, sub, subColor, done, cancelled, color, onTick, onCancel, onRestore, onHold, onPress, right, first, tickLabel, children, tickDisabled }: {
   title: string; sub?: string | null; subColor?: string; done: boolean; color: string; onTick?: () => void; onPress?: () => void;
-  right?: ReactNode; first?: boolean; tickLabel?: string; lines?: number; children?: ReactNode; tickDisabled?: boolean;
+  right?: ReactNode; first?: boolean; tickLabel?: string; /** no longer used: a row shows its whole title */ lines?: number; children?: ReactNode; tickDisabled?: boolean;
   /** cancelled for today: an X, struck through, settled with the done rows */ cancelled?: boolean;
   /** double tap the tick */ onCancel?: () => void;
   /** tap a cancelled row's tick */ onRestore?: () => void;
@@ -141,8 +143,8 @@ export function Row({ title, sub, subColor, done, cancelled, color, onTick, onCa
         <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress && !onHold} onPress={onPress}
           onLongPress={onHold} delayLongPress={400} accessibilityHint={onHold ? 'Hold for more' : undefined}
           style={({ pressed }) => [s.rowText, s.rowHit, pressed && onPress && { opacity: 0.7 }]}>
-          <Text numberOfLines={settled ? 1 : lines} style={[settled ? s.titleSettled : s.title, cancelled && s.struck]}>{title}</Text>
-          {sub && !settled ? <Text numberOfLines={2} style={[s.sub, subColor ? { color: subColor } : null]}>{sub}</Text> : null}
+          <Text style={[settled ? s.titleSettled : s.title, cancelled && s.struck]}>{title}</Text>
+          {sub && !settled ? <Text style={[s.sub, subColor ? { color: subColor } : null]}>{sub}</Text> : null}
         </Pressable>
         {cancelled ? null : right}
         {onTick ? <Tick done={done} cancelled={cancelled} color={color} size={settled ? 22 : 26} label={tickLabel ?? title}
@@ -184,14 +186,14 @@ export function PhotoSlot({ st, label, blur, small, onPress }: { st: FrameState 
       return <View style={[s.frame, small && s.frameSmall, { backgroundColor: 'rgba(255,138,91,0.14)', alignItems: 'center', justifyContent: 'center' }]}><CheckMark color="#FF8A5B" /></View>;
     }
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`${label} photo`} onPress={onPress} hitSlop={6} style={({ pressed }) => [s.camBtn, pressed && { backgroundColor: SURF.pressed }]}>
-        <Camera size={18} color={C.muted} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`${label} photo`} onPress={onPress} style={s.hit44}>
+        {({ pressed }) => <View style={[s.camBtn, pressed && { backgroundColor: SURF.pressed }]}><Camera size={18} color={C.muted} /></View>}
       </Pressable>
     );
   }
   const faded = st.status === 'sending' || st.status === 'failed';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label} photo, ${st.note ?? st.status}`} hitSlop={6}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} photo, ${st.note ?? st.status}`} style={s.hitFrame}
       onPress={() => { if (blur && !clear) setClear(true); else onPress(); }}>
       <View style={[s.frame, small && s.frameSmall]}>
         <Image source={st.src} style={[StyleSheet.absoluteFill, { opacity: faded ? 0.5 : 1 }]} contentFit="cover" blurRadius={blur && !clear ? 14 : 0} transition={150} />
@@ -221,7 +223,7 @@ export function Arrow({ color = C.muted }: { color?: string }) {
 /** A small text link inside a row: "Gleam", "Pick a book". */
 export function Link({ text, out, onPress }: { text: string; out?: boolean; onPress?: () => void }) {
   return (
-    <Pressable accessibilityRole="link" onPress={onPress} disabled={!onPress} hitSlop={10} style={s.link}>
+    <Pressable accessibilityRole="link" onPress={onPress} disabled={!onPress} hitSlop={{ left: 8, right: 8 }} style={s.link}>
       <Text style={s.linkText}>{text}</Text>
       {out ? <Arrow /> : null}
     </Pressable>
@@ -289,7 +291,7 @@ function Card({ x, w, color, today, dueWord = 'Today', onTick, onCancel, onResto
     // a tap on the card opens the task, a hold its menu; the tick is its own button (the card stays out of the screen
     // reader's way so the tick keeps its own focus)
     <Pressable accessible={false} onPress={onOpen ? () => onOpen(x) : undefined} onLongPress={hold} delayLongPress={400} style={({ pressed }) => [s.card, { width: w }, (done || cancelled) && { opacity: 0.5 }, pressed && !!onOpen && { transform: [{ scale: 0.98 }] }]}>
-      <Text numberOfLines={3} style={[s.cardTitle, cancelled && s.struck]}>{x.title}</Text>
+      <Text style={[s.cardTitle, cancelled && s.struck]}>{x.title}</Text>
       <View style={s.cardFoot}>
         <Text style={[t.caption, t.num, !cancelled && x.due === today && { color: C.textSoft }, due === 'Late' && { color: C.danger }]}>{due}</Text>
         <Tick done={done} cancelled={cancelled} color={color} size={22} label={x.title}
@@ -315,8 +317,8 @@ export function Segmented({ value, options, onChange }: { value: string; options
 
 export const s = StyleSheet.create({
   section: { gap: 12 },
-  head: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  headHit: { flex: 1, minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  head: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headHit: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   count: { fontFamily: F.regular, fontSize: 14, lineHeight: 20, color: C.faint },
   subLabel: { marginTop: 4, marginBottom: -4, marginLeft: 4 },
   group: { borderRadius: 20, backgroundColor: C.glass, overflow: 'hidden' },
@@ -334,11 +336,14 @@ export const s = StyleSheet.create({
   frame: { width: 30, height: 40, borderRadius: 8, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.10)' },
   frameSmall: { width: 24, height: 32, borderRadius: 6 },
   sealed: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.07)' },
-  link: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 24 },
+  // 44 pt tall to the finger, 24 pt in the layout (the padding is pulled back by the margin)
+  link: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingVertical: 10, marginVertical: -10 },
+  hit44: { padding: 6, margin: -6 }, // a 32 pt button with a 44 pt touch box, its layout unchanged
+  hitFrame: { paddingHorizontal: 7, paddingVertical: 2, marginHorizontal: -7, marginVertical: -2 }, // a 30x40 photo, 44x44 to the finger
   linkText: { fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: C.muted },
   cardScroll: { marginBottom: 12 },
   cards: { gap: 8, paddingRight: 16 },
-  card: { height: 108, borderRadius: 16, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
+  card: { minHeight: 108, borderRadius: 16, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
   cardTitle: { fontFamily: F.medium, fontSize: 14, lineHeight: 19, color: C.text },
   cardFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   seg: { flexDirection: 'row', height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', padding: 2 },

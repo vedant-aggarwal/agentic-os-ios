@@ -28,7 +28,7 @@ export function ProjectHeader({ project, repo, onLink }: { project: ProjectCard;
         <View style={s.meta}>
           <View style={s.line}>
             <FolderIcon />
-            <Text numberOfLines={1} ellipsizeMode="middle" style={s.path}>{shortPath(shown.path)}</Text>
+            <Text style={s.path}>{shortPath(shown.path)}</Text>
           </View>
           {r?.branch || r?.changed ? (
             <View style={s.line}>
@@ -75,7 +75,7 @@ const s = StyleSheet.create({
   // the chips run to the screen's edges while scrolling, but start on the page's gutter
   chipsScroll: { marginHorizontal: -16 },
   chips: { paddingHorizontal: 16, gap: 8 },
-  chip: { height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)' },
+  chip: { height: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)' },
   chipOn: { backgroundColor: 'rgba(255,255,255,0.16)' },
   chipText: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.muted },
 });

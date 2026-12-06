@@ -8,7 +8,7 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Backdrop, EdgeGlow } from '@/components/Backdrop';
 import { EdgeBlur } from '@/components/EdgeBlur';
-import { Dock, orbFromBottom } from '@/components/Dock';
+import { Dock, dockInset, orbFromBottom } from '@/components/Dock';
 import { Notice } from '@/components/Notice';
 import { SignIn } from '@/components/SignIn';
 import { AccountSheet } from '@/components/AccountSheet';
@@ -28,6 +28,7 @@ import { haptic } from '@/aspects/kit/tokens';
 import { deriveToday } from '@/lib/today';
 import { dayPhrase, dayWord, payloadFor, stampOn, useMyDay, useWeekEvents } from '@/today2/when';
 import { DaySwipe } from '@/today2/DaySwipe';
+import { AspectChips } from '@/today2/AspectChips';
 import { DayHead, DayPill, HEAD_H, PickDay } from '@/today2/DayHead';
 import { WeekView } from '@/today2/Week';
 import { useBody } from '@/lib/body';
@@ -35,7 +36,7 @@ import { startContactSync } from '@/lib/contacts';
 import { TodayPlan, TodayToast, useTodayToast } from '@/today2/TodayPlan';
 import { addReach } from '@/today2/day';
 import type { AspectProgress } from '@/lib/today';
-import { type NoraKeys, useWispr } from '@/lib/wispr';
+import { useWispr } from '@/lib/wispr';
 import { noraUi } from '@/nora/state';
 import { MoodLogger } from '@/mood/MoodLogger';
 import { useKeyboardMic } from '@/lib/kbmic';
@@ -53,13 +54,7 @@ import { useDesktop } from '@/desk/store';
 import { preloadPages, WARM } from '@/aspects/registry';
 import { DEMO } from '@/lib/demo';
 import { PetLab } from '@/pet/PetLab';
-
-// Volume down: a press rings Nora (not again while a call is up), a hold records a voice note to her chat.
-const NORA_KEYS: NoraKeys = {
-  tap: () => { if (!noraUi.inCall()) noraUi.call(); },
-  holdStart: () => noraUi.voiceNote(),
-  holdEnd: () => noraUi.voiceNoteSend(),
-};
+import { motion, useEver, useForeground, useMotionAllowed } from '@/today2/motion';
 
 // A desktop browser gets its own layout (src/desk); phones and narrow windows keep this one.
 // dev, web sample mode only: `?demo&petlab` opens the mood pet's test page (src/pet/PetLab)
@@ -68,19 +63,27 @@ export default function Today() {
   return PET_LAB ? <PetLab /> : <TodayScreen />;
 }
 
+// Every aspect page made ready so the first tap opens drawn: their reads (lib/mod warm) and each page's code. Not at
+// launch, where it held up Today's own reads: it starts at his first touch on Today, or after Today has sat for 6 s,
+// and again on coming back to the front, at most every 5 minutes. The reads go as three batches of about 15, one after
+// another, not one batch of 45: the PC answers a batch's reads one by one, so a page's own read never waits behind all.
+let warmedAt = 0;
+const WARM_PART = 15;
+async function warmPages() {
+  if (Date.now() - warmedAt < 5 * 60_000) return;
+  warmedAt = Date.now();
+  const all = [...WARM.collections.map((c) => ({ c, g: null })), ...WARM.gets.map((g) => ({ c: null, g }))];
+  for (let i = 0; i < all.length; i += WARM_PART) {
+    const part = all.slice(i, i + WARM_PART);
+    await warm({ collections: part.flatMap((x) => (x.c ? [x.c] : [])), gets: part.flatMap((x) => (x.g ? [x.g] : [])) });
+  }
+  preloadPages(); // web: each page's file; phone: each page's module, so the first tap draws at once
+}
+
 function TodayScreen() {
-  // While Today sits on screen, get every aspect page ready so the first tap opens drawn: their reads in one round
-  // trip (each request through the tunnel costs most of a second), and each page's code.
   useEffect(() => {
-    let last = 0;
-    const go = () => {
-      if (Date.now() - last < 5 * 60_000) return;
-      last = Date.now();
-      void warm(WARM);
-      preloadPages(); // web: each page's file; phone: each page's module, so the first tap draws at once
-    };
-    const t = setTimeout(go, 1500);
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') go(); });
+    const t = setTimeout(() => { void warmPages(); }, 6000);
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') void warmPages(); });
     return () => { clearTimeout(t); sub.remove(); };
   }, []);
   return useDesktop() ? <DeskToday /> : <PhoneToday />;
@@ -150,10 +153,18 @@ function PhoneToday() {
     const ticks = Object.values(r).reduce((a, p) => ({ done: a.done + (p?.done ?? 0), total: a.total + (p?.total ?? 0) }), { done: 0, total: 0 });
     return { done: liveView.done + ticks.done, total: liveView.total + ticks.total };
   }, [liveView, routines, liveDay]);
+  // the shown day's count per aspect, as its section rings count it: the plan's tasks plus the routine ticks
+  const dayCounts = useMemo(() => (dayView ? addReach(dayView.aspects, routines[D] ?? null) : {}), [dayView, routines, D]);
   const planned = useMemo(() => (liveView ? addReach(liveView.aspects, routines[liveDay] ?? null) : {}), [liveView, routines, liveDay]);
   // A page pushed over Today (Work, a job, a project) leaves Today mounted underneath: both WebGL scenes stop then,
   // else they keep drawing every frame behind the page and the whole app stutters.
   const focused = useIsFocused();
+  // Today's looping animations (the hero, the gym figure, the strip's glow, the dock's orb, the pet) run only while
+  // Today is in front and the app in the foreground (today2/motion.ts); off-screen ones also hold still.
+  const front = focused && !aspect && !moodFrom;
+  useEffect(() => { motion.set(front); }, [front]);
+  const allowed = useMotionAllowed();
+  const fg = useForeground();
   // dev, web sample mode only: window.__mood() opens the mood logger (for driving it from a test browser); __day(n)
   // moves the sheet n days (the swipe), __week() pinches in or out
   useEffect(() => {
@@ -163,9 +174,9 @@ function PhoneToday() {
     w.__day = (n) => goTo(addDays(D, n));
     w.__week = () => setZoom((z) => (z === 'week' ? 'day' : 'week'));
   }, [width, insets.top, goTo, D]);
-  // volume up drives Wispr on the PC while Today is up; volume down is Nora's (a press calls, a hold is a voice note)
+  // Wispr on the PC (the PC mic page's controls) and the PC agent; the phone's volume buttons drive nothing (lib/wispr.ts)
   const native = Platform.OS !== 'web'; // the web app has no PC controls: no Wispr, no PC agent
-  const mic = useWispr(!!t.view && native, NORA_KEYS);
+  const mic = useWispr();
   const kbMic = useKeyboardMic(); // records for the keyboard extension (agenticos://flow)
   const agent = useAgent(!!t.view && native);
   const nu = useNora();
@@ -227,6 +238,10 @@ function PhoneToday() {
     return () => { for (const off of offs) off(); };
   }, []);
 
+  const micShown = !callUp && (micOpen || (live && !closedLive));
+  const pcMicEver = useEver(micShown), filesEver = useEver(filesOpen), voicesEver = useEver(voicesOpen), accountEver = useEver(accountOpen);
+  const remoteEver = useEver(remoteOpen), pcEver = useEver(pcTab != null), pickEver = useEver(picking);
+
   if (t.state.status === 'signedOut') return <SignIn onDone={t.reload} />;
 
   const v = dayView;
@@ -236,7 +251,8 @@ function PhoneToday() {
   const openDay = (d: string) => { goTo(d); setZoom('day'); };
   return (
     // every touch on Today is passed to the smiley, which looks toward the finger
-    <View style={s.screen} {...gazeTouch}>
+    // (the first touch also starts the other pages' warm-up)
+    <View style={s.screen} {...gazeTouch} onTouchStart={(e) => { gazeTouch.onTouchStart(e); void warmPages(); }}>
       <Backdrop orb={orb} />
       {v && day ? (<ScrollView
         contentContainerStyle={{ flexGrow: 1 }}
@@ -247,12 +263,13 @@ function PhoneToday() {
           const y = e.nativeEvent.contentOffset.y;
           const on = y < insets.top + HERO_H; if (on !== heroOn) setHeroOn(on);
           const off = y > headGone; if (off !== headOff) setHeadOff(off);
+          motion.scrolled();
         }}
         refreshControl={<RefreshControl refreshing={t.refreshing} onRefresh={() => { t.refresh(); reloadBody(); }} tintColor={C.muted} />}>
-        <Hero view={v} reach={reach} top={insets.top} topBar={TOP_GAP + TOP_H} active={focused && heroOn && !aspect && !moodFrom}
+        <Hero view={v} reach={reach} top={insets.top} topBar={TOP_GAP + TOP_H} active={allowed && front && heroOn}
           when={dayPhrase(D, liveDay)} ahead={D > liveDay} />
 
-        <View style={[s.sheet, { paddingBottom: insets.bottom + 140 }]}>
+        <View style={[s.sheet, { paddingBottom: dockInset(insets.bottom) + 16 }]}>
           {/* a sideways swipe moves the sheet a day (a week, on the week); a pinch in shows the week */}
           <DaySwipe day={D} zoom={zoom} onDay={step} onZoom={setZoom}>
             {zoom === 'week' ? (
@@ -261,6 +278,8 @@ function PhoneToday() {
             ) : (
               <View style={s.day}>
                 <DayHead day={D} live={liveDay} onDay={goTo} onToday={backToToday} onPick={() => setPicking(true)} onWeek={() => setZoom('week')} />
+                {/* the nine aspects, each with the shown day's count; a tap opens its page */}
+                <AspectChips counts={dayCounts} onOpen={openAspect} />
                 <TodayPlan key={D} today={dayToday ?? day.today} life={day.life} areas={day.areas} body={b.body} say={tt.say} hide={tt.hide}
                   onOpen={openLink} onToggleTask={(id) => { void toggleOnDay(id); }} onCancelTask={(id) => { void cancel(id); }} onRestoreTask={(id) => { void restore(id); }}
                   onHome={(list) => noraUi.openHome(list)} onRoutine={onRoutine} />
@@ -290,7 +309,7 @@ function PhoneToday() {
       {/* the same blur under the top bar, dense at the screen's top edge */}
       <EdgeBlur edge="top" height={insets.top + TOP_GAP + TOP_H + 28} strength={30} curve={2} />
       {/* on web the bar would sit over Nora's chat header */}
-      {native || !noraOpen ? <TopBar top={insets.top} width={width} live={live} petActive={focused && !aspect} onMic={() => { setClosedLive(false); setMicOpen(true); }}
+      {native || !noraOpen ? <TopBar top={insets.top} width={width} live={live} petActive={focused && fg && !aspect} onMic={() => { setClosedLive(false); setMicOpen(true); }}
         onRemote={() => setRemoteOpen(true)} onRemoteHold={() => setPcTab('media')}
         onVoices={() => setVoicesOpen(true)} onFiles={() => setFilesOpen(true)} onAccount={() => setAccountOpen(true)} onMood={setMoodFrom} /> : null}
       {savedUp ? (
@@ -314,22 +333,23 @@ function PhoneToday() {
       {kbMic.state === 'recording' ? <KbMicBar bottom={insets.bottom + 112} onStop={() => void kbMic.stop()} /> : null}
       <Notice text={kbMic.state === 'recording' ? null : kbMic.error ?? local ?? t.notice} bottom={insets.bottom + 112} onClear={clear} />
       <Dock bottom={insets.bottom} width={width} aspects={planned} onNotBuilt={notBuilt} onMood={setMoodFrom} onSay={tt.say}
-        onAspect={openAspect} onHome={aspect ? closeAspect : undefined} hidden={immersive} />
-      {/* opens by itself while a volume press has Wispr going, and closes once it has sent */}
-      <PcMicSheet open={!callUp && (micOpen || (live && !closedLive))} onScreen={() => setRemoteOpen(true)} origin={micCenter(insets.top, width)} phase={mic.phase}
+        onAspect={openAspect} onHome={aspect ? closeAspect : undefined} hidden={immersive} active={focused && fg} />
+      {/* opens by itself while a dictation or a PC command is running, and closes once it has sent */}
+      {/* each sheet is drawn from the first time it opens (useEver): one never opened costs nothing */}
+      {pcMicEver ? <PcMicSheet open={micShown} onScreen={() => setRemoteOpen(true)} origin={micCenter(insets.top, width)} phase={mic.phase}
         since={mic.since} error={mic.error} source={mic.source} sourceNote={mic.sourceNote} onSource={mic.setSource}
         onClose={() => { setMicOpen(false); if (live) setClosedLive(true); }}
         onTalkIn={mic.startTalk} onTalkOut={mic.endTalk} onHandsFree={mic.toggleHandsFree}
         onSayIn={mic.sayIn} onSayOut={mic.sayOut} onSayLock={mic.sayLock} onSayToggle={mic.sayToggle} sayLocked={mic.locked} agent={agent} live={mic.live} offline={mic.offline}
-        onStop={() => { agent.stop(); mic.cancel(); api('/pc/keys', { method: 'POST', body: { action: 'stop' } }).catch(() => {}); }} />
-      <FilesSheet open={filesOpen} origin={pillCenter(0, insets.top, width)} onClose={() => setFilesOpen(false)} />
-      <VoicesSheet open={voicesOpen} origin={pillCenter(3, insets.top, width)} onClose={() => setVoicesOpen(false)} />
-      <AccountSheet open={accountOpen} onClose={() => setAccountOpen(false)} onSignedOut={t.reload} />
-      <RemoteDesktop open={remoteOpen} onClose={() => setRemoteOpen(false)} />
-      <PcControls tab={pcTab} onTab={setPcTab} onClose={() => setPcTab(null)} />
+        onStop={() => { agent.stop(); mic.cancel(); api('/pc/keys', { method: 'POST', body: { action: 'stop' } }).catch(() => {}); }} /> : null}
+      {filesEver ? <FilesSheet open={filesOpen} origin={pillCenter(0, insets.top, width)} onClose={() => setFilesOpen(false)} /> : null}
+      {voicesEver ? <VoicesSheet open={voicesOpen} origin={pillCenter(3, insets.top, width)} onClose={() => setVoicesOpen(false)} /> : null}
+      {accountEver ? <AccountSheet open={accountOpen} onClose={() => setAccountOpen(false)} onSignedOut={t.reload} /> : null}
+      {remoteEver ? <RemoteDesktop open={remoteOpen} onClose={() => setRemoteOpen(false)} /> : null}
+      {pcEver ? <PcControls tab={pcTab} onTab={setPcTab} onClose={() => setPcTab(null)} /> : null}
       {/* on an earlier day the smiley logs that day's mood */}
       {moodFrom ? <MoodLogger from={moodFrom} day={D < liveDay ? { date: D, when: dayPhrase(D, liveDay) } : undefined} onClose={() => setMoodFrom(null)} /> : null}
-      <PickDay open={picking} day={D} onClose={() => setPicking(false)} onPick={(d) => { setPicking(false); openDay(d); }} />
+      {pickEver ? <PickDay open={picking} day={D} onClose={() => setPicking(false)} onPick={(d) => { setPicking(false); openDay(d); }} /> : null}
     </View>
   );
 }
@@ -381,8 +401,8 @@ const s = StyleSheet.create({
   retryText: { fontFamily: F.semibold, fontSize: 16, color: C.scene },
   savedWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
   saved: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 34, paddingLeft: 12, paddingRight: 10, paddingVertical: 7,
-    borderRadius: 17, backgroundColor: 'rgba(30,31,35,0.94)', boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingLeft: 14, paddingRight: 12, paddingVertical: 10,
+    borderRadius: 22, backgroundColor: 'rgba(30,31,35,0.94)', boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
   },
   savedDot: { width: 7, height: 7, borderRadius: 4 },
   savedText: { flexShrink: 1, fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: C.textSoft },

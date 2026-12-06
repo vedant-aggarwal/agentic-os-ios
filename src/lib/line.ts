@@ -88,7 +88,7 @@ export const line = {
       : await api<{ ok: boolean; action: LineAction }>(`/nora/line/calls/${enc(id)}/actions/${enc(actionId)}`, {
         method: 'POST', body: note ? { optionId, note } : { optionId },
       });
-    refreshLineCounts();
+    void refreshLineCounts(true);
     return r.action;
   },
   async block(id: string, block: boolean): Promise<boolean> {
@@ -185,17 +185,24 @@ export const useLineCounts = () => useSyncExternalStore((f) => { countSubs.add(f
 /** A call list that loaded brings its count along. */
 export function noteNeedsYou(n: number) { if (n !== counts.needsYou) setCounts({ needsYou: n, missing: false }); }
 
-let countsBusy = false;
-/** Asks the PC again (status and the count). Quiet on failure; a 404 means the line isn't on this PC. */
-export async function refreshLineCounts() {
-  if (countsBusy || (!DEMO && !currentToken() && !WEB)) return;
-  countsBusy = true;
-  try {
-    const [page, status] = await Promise.all([line.calls('needs-you', null, 1), line.status().catch(() => null)]);
-    setCounts({ needsYou: page.counts?.needsYou ?? page.calls.filter((c) => c.needsYou).length, status, at: Date.now(), missing: false });
-  } catch (e) {
-    if (notSetUp(e)) setCounts({ needsYou: null, status: null, missing: true, at: Date.now() });
-  } finally { countsBusy = false; }
+let countsRun: Promise<void> | null = null;
+/** Asks the PC again (status and the count). Quiet on failure; a 404 means the line isn't on this PC. Callers share one
+ *  request, and an answer under 5 s old stands unless `force` (a decision just changed the count): at startup the
+ *  layout's wake, the sign-in event and the call log's focus each asked, so the count and status went out two or three
+ *  times at once. */
+export function refreshLineCounts(force = false): Promise<void> {
+  if (countsRun) return countsRun;
+  if (!DEMO && !currentToken() && !WEB) return Promise.resolve();
+  if (!force && Date.now() - counts.at < 5_000) return Promise.resolve();
+  countsRun = (async () => {
+    try {
+      const [page, status] = await Promise.all([line.calls('needs-you', null, 1), line.status().catch(() => null)]);
+      setCounts({ needsYou: page.counts?.needsYou ?? page.calls.filter((c) => c.needsYou).length, status, at: Date.now(), missing: false });
+    } catch (e) {
+      if (notSetUp(e)) setCounts({ needsYou: null, status: null, missing: true, at: Date.now() });
+    } finally { countsRun = null; }
+  })();
+  return countsRun;
 }
 
 // ── the Call Directory extension's list ──────────────────────────────────────────────────────────────────────────

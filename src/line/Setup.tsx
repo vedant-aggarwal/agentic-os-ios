@@ -178,7 +178,7 @@ const st = StyleSheet.create({
   codeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   code: { fontFamily: F.medium, fontSize: 15, lineHeight: 22, letterSpacing: 0.2, color: C.text, fontVariant: ['tabular-nums'], marginTop: 2 },
   copy: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, minWidth: 88, paddingHorizontal: 14, borderRadius: 20,
+    flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, minWidth: 88, paddingHorizontal: 14, borderRadius: 22,
     justifyContent: 'center', backgroundColor: SURF.raised,
   },
   copied: { backgroundColor: tint(ONCALL, 0.14) },

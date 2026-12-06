@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { api, ApiError, loadToken, setToken, WEB } from './api';
+import { apiFresh, ApiError, loadToken, setToken, WEB } from './api';
 import { keep, kept } from './mod';
 import { DEMO, demoData } from './demo';
 import { onSettled, send as sendOrKeep, waiting, waitingWith } from './outbox';
@@ -18,16 +18,20 @@ type State =
  *  rather than answering with an error. Cleared by the next read that works. */
 export type Offline = { since: number; unreachable: boolean };
 
-type Saved = { day: string; today: TodayPayload; life: LifePayload; areas: Area[] };
+/** `raw`: GET /today's answer as the PC sent it (before the phone's own writes are laid over it), and `tags` the ETag of
+ *  each read, so the next read of an unchanged one comes back as 304 with no body. */
+type Saved = { day: string; today: TodayPayload; life: LifePayload; areas: Area[]; raw?: TodayPayload; tags?: Tags };
+type Tags = { today?: string | null; life?: string | null; areas?: string | null };
 const localDay = () => new Date().toDateString();
 const usable = (s: Saved | null): s is Saved =>
   !!s && Array.isArray(s.areas) && Array.isArray(s.today?.tasks) && Array.isArray(s.life?.aspects);
 // The three reads go out together and each may fail alone: /life and /areas only colour and name the tasks, so
-// without them Today still draws (with the last copy of that part, else none).
-const fetchAll = () => Promise.allSettled([
-  api<TodayPayload>('/today'),
-  api<LifePayload>('/life'),
-  api<{ areas: Area[] }>('/areas'),
+// without them Today still draws (with the last copy of that part, else none). Each sends the tag of the copy on the
+// phone: an unchanged one answers 304 (null here) and the copy stands, so the minute poll costs bytes, not the whole day.
+const fetchAll = (tags: Tags) => Promise.allSettled([
+  apiFresh<TodayPayload>('/today', tags.today ?? null),
+  apiFresh<LifePayload>('/life', tags.life ?? null),
+  apiFresh<{ areas: Area[] }>('/areas', tags.areas ?? null),
 ]);
 const NO_LIFE: LifePayload = { aspects: [], areaAspects: {} };
 const OUT_OF_REACH = [0, 502, 503, 521, 522, 523, 530]; // no answer, or the tunnel's "the PC isn't there" (api.ts refusal)
@@ -71,6 +75,7 @@ export function useToday() {
   const pending = useRef(new Map<string, Partial<Task>>());
   const held = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; drop: () => void; base: Partial<Task> }>());
   const tails = useRef(new Map<string, Promise<unknown>>());
+  const overlaid = useRef(0); // the phone's own writes laid over the day on the last draw
 
   /** `loud`: he asked for it (Try again, pull to refresh), so a failure is said even when it was said before. */
   const load = useCallback(async (loud: boolean = false) => {
@@ -86,10 +91,13 @@ export function useToday() {
         setState({ status: 'ready', today: s.today, life: s.life, areas: s.areas, ...(s.day === localDay() ? {} : { from: s.today.date }) });
       }
     }
-    // Web signs in with the cookie, so the reads needn't wait for the sign-in check: both go out together.
-    const early = WEB ? fetchAll() : null;
+    // Web signs in with the cookie, so the reads needn't wait for the sign-in check: both go out together. A tag goes
+    // only with a part the phone holds the PC's own copy of (an older saved copy has no `raw`, so it reads in full).
+    const have = shown.current;
+    const tags: Tags = have?.raw ? { ...have.tags } : { life: have?.tags?.life, areas: have?.tags?.areas };
+    const early = WEB ? fetchAll(tags) : null;
     if (!(await loadToken())) return out();
-    const [read, life, areas] = await (early ?? fetchAll());
+    const [read, life, areas] = await (early ?? fetchAll(tags));
     const errors = [read, life, areas].flatMap((r) => (r.status === 'rejected' ? [r.reason as Error] : []));
     if (errors.some((e) => e instanceof ApiError && e.status === 401)) { await setToken(null); return out(); }
     if (read.status === 'rejected') {
@@ -104,12 +112,33 @@ export function useToday() {
       return;
     }
     const before = shown.current;
+    // 304: the day is as the phone has it; only `now` moves on (Now / Next on the wide layout read it)
+    const raw = read.value ? read.value.data : before?.raw ? { ...before.raw, now: new Date().toISOString() } : null;
+    if (!raw) return; // can't happen: a tag only went with a raw copy
     const day: Saved = {
       day: localDay(),
-      today: fold(read.value, pending.current),
-      life: life.status === 'fulfilled' ? life.value : before?.life ?? NO_LIFE,
-      areas: areas.status === 'fulfilled' ? areas.value.areas : before?.areas ?? [],
+      raw,
+      today: fold(raw, pending.current),
+      life: life.status === 'fulfilled' && life.value ? life.value.data : before?.life ?? NO_LIFE,
+      areas: areas.status === 'fulfilled' && areas.value ? areas.value.data.areas : before?.areas ?? [],
+      tags: {
+        today: read.value ? read.value.etag : before?.tags?.today,
+        life: life.status === 'fulfilled' ? (life.value ? life.value.etag : before?.tags?.life) : null,
+        areas: areas.status === 'fulfilled' ? (areas.value ? areas.value.etag : before?.tags?.areas) : null,
+      },
     };
+    // Nothing changed on the PC, no tick of the phone's is laid over the day (now or on the last draw), and Now / Next
+    // reads the same: leave the screen alone, so the minute poll doesn't redraw the whole day.
+    const over = pending.current.size + waitingWith('task:').length;
+    const same = !read.value && !!before && (life.status !== 'fulfilled' || !life.value) && (areas.status !== 'fulfilled' || !areas.value)
+      && over === 0 && overlaid.current === 0 && live.current.status === 'ready' && !live.current.from
+      && JSON.stringify(deriveToday(raw, day.life, day.areas).moment) === JSON.stringify(deriveToday(before.today, day.life, day.areas).moment);
+    overlaid.current = over;
+    if (same) {
+      shown.current = { ...before, raw, tags: day.tags };
+      if (down.current) { down.current = null; setOffline(null); }
+      return;
+    }
     shown.current = day;
     if (down.current) { down.current = null; setOffline(null); }
     setState({ status: 'ready', today: day.today, life: day.life, areas: day.areas });
@@ -122,7 +151,8 @@ export function useToday() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') load(); });
-    const tick = setInterval(() => { void load(); }, 60_000); // keeps Now / Next current
+    // keeps Now / Next current; not while the app is in the background (coming back reads at once, above)
+    const tick = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 60_000);
     const again = () => { void load(); };
     // a tick that waited on the phone has reached the PC (or the PC said no): read the day again
     const sent = onSettled((job, r) => {

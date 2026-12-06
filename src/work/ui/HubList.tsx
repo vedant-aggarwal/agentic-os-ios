@@ -1,13 +1,13 @@
 import { useCallback } from 'react';
 import { type GestureResponderEvent, RefreshControl, SectionList, type SectionListData, StyleSheet, View } from 'react-native';
 import { C } from '@/theme';
-import type { Idea, JobBrief, NeedItem, OrcaAgent, ProjectCard, RepoState, ResolvedItem, SessionBrief, Task } from '../types';
+import type { Idea, JobBrief, NeedItem, ProjectCard, RepoState, ResolvedItem, SessionBrief, T3Thread, Task } from '../types';
 import { NeedCard } from './NeedCard';
 import { openSheet, openTask } from '../bus';
-import { notBuilt, openJob, openOrcaAgent, openProject, openResolved } from './nav';
-import { orcaLive, OrcaRow } from './orca';
+import { notBuilt, openJob, openProject, openResolved } from './nav';
 import { ResolvedRow } from './resolved';
 import { SwipeResolve } from './SwipeResolve';
+import { T3Row } from './t3';
 import { IdeaProjectRow, TilePair } from './projects';
 import { IdeaRow, JobRow, ProjectRow, RepoRow, SessionRow, SkeletonRows, TaskLine } from './rows';
 import { EmptyLine, MoreLine, SectionHeader } from './Section';
@@ -23,9 +23,9 @@ type Add = { label: string; onPress: () => void };
 export type Item =
   | { kind: 'need'; key: string; need: NeedItem; heading?: string | null }
   | { kind: 'job'; key: string; job: JobBrief; where?: string | null }
-  | { kind: 'orca'; key: string; agent: OrcaAgent; where?: string | null }
+  | { kind: 't3'; key: string; thread: T3Thread }
   | { kind: 'resolved'; key: string; item: ResolvedItem; where?: string | null }
-  | { kind: 'tiles'; key: string; projects: { project: ProjectCard; orcaWorking: number; orcaWaiting: number }[] }
+  | { kind: 'tiles'; key: string; projects: { project: ProjectCard }[] }
   | { kind: 'ideaProject'; key: string; project: ProjectCard }
   | { kind: 'project'; key: string; project: ProjectCard }
   | { kind: 'idea'; key: string; idea: Idea }
@@ -45,8 +45,8 @@ export type ListHandlers = {
   onSent: () => void;
   onHold?: (project: ProjectCard, e: GestureResponderEvent) => void;
   onProjectAction?: (project: ProjectCard, action: 'pin' | 'settings') => void;
-  /** Swipe a job or Orca agent left: resolve it. working: it is still running, so the screen asks first. */
-  onResolve?: (kind: 'job' | 'orca', id: string, hint: ResolveHint, working: boolean) => void;
+  /** Swipe a job left: resolve it. working: it is still running, so the screen asks first. */
+  onResolve?: (kind: 'job', id: string, hint: ResolveHint, working: boolean) => void;
   /** Hold a resolved row: its menu (continue working on it, open, copy the session id). */
   onResolvedHold?: (item: ResolvedItem, e: GestureResponderEvent) => void;
 };
@@ -80,14 +80,7 @@ export function HubList({ sections, header, refreshing, onRefresh, handlers, ski
           </SwipeResolve>
         );
       }
-      case 'orca': {
-        const resolve = onResolve ? () => onResolve('orca', item.agent.id, { title: item.agent.title, project: item.agent.project, engine: item.agent.agent }, orcaLive(item.agent)) : undefined;
-        return (
-          <SwipeResolve enabled={!!resolve} onResolve={() => resolve?.()}>
-            <OrcaRow agent={item.agent} where={item.where} onPress={() => openOrcaAgent(item.agent.id)} onResolve={resolve} />
-          </SwipeResolve>
-        );
-      }
+      case 't3': return <T3Row thread={item.thread} />;
       case 'resolved':
         return <ResolvedRow item={item.item} where={item.where} onPress={() => openResolved(item.item.id)} onLongPress={(e) => onResolvedHold?.(item.item, e)} />;
       case 'tiles':

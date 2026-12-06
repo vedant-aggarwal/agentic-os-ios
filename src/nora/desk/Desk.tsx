@@ -1,24 +1,23 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Block, Button, Chip, Empty, Glyph, Group, Item, Press, Skeleton, SURF, t, tint } from '@/aspects/kit';
+import { Block, Button, Chip, Glyph, Group, Item, Press, Skeleton, SURF, t } from '@/aspects/kit';
 import { GoalsCard } from '@/goals/GoalsEntry';
-import { errText, LineScreen, LineTop, NORA_TEXT, useToast } from '@/line/parts';
+import { errText, LineScreen, LineTop, useToast } from '@/line/parts';
 import {
-  buttonsOf, cardTypeName, desk, isOffer, nudgeName,
-  type CardButton, type DayLine, type DeskCard, type DeskJob, type Feedback, type MemoryEntry, type NudgeRow,
+  desk, nudgeName, type DayLine, type DeskJob, type Feedback, type MemoryEntry, type NudgeRow,
 } from '@/lib/noraDesk';
 import { NGlyph, NORA } from '@/nora/parts';
 import { ScreenTimeCard } from '@/nora/screentime/ScreenTimePage';
 import { C, F } from '@/theme';
 
-// Nora's desk (route /nora/desk, from Home's "Nora's desk" row and agenticos://nora/desk). Her offers first, each
-// answered in one tap: the tap goes to her chat as her button line and the card shows what he said. Then what she did
-// today, her scheduled jobs (pause, resume, run now), what she remembers (edit, forget) and how often each kind of
-// nudge comes (less, more, mute for a few days). A card under the offers opens his Goals, which she plans his days
-// from. Server: modules/noraview.ts on the PC.
+// Nora's desk (route /nora/desk, from Home's "Nora's desk" row and agenticos://nora/desk): a card that opens his Goals,
+// which she plans his days from, then what she did today, her scheduled jobs (pause, resume, run now), what she
+// remembers (edit, forget) and how often each kind of nudge comes (less, more, mute for a few days). Her offers (mostly
+// "I can draft a reply and hold it") left the desk on 2026-12-06; she still asks on WhatsApp. Server:
+// modules/noraview.ts on the PC.
 
 type Load<T> = { data: T | null; error: string | null };
 const FRESH = { data: null, error: null };
@@ -34,26 +33,25 @@ function useLoad<T>(fn: () => Promise<T>) {
 export function NoraDesk() {
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const cards = useLoad(desk.cards);
   const today = useLoad(desk.today);
   const jobs = useLoad(desk.jobs);
   const memory = useLoad(desk.memory);
   const feedback = useLoad(desk.feedback);
   const [refreshing, setRefreshing] = useState(false);
-  const all = useCallback(() => Promise.all([cards.load(), today.load(), jobs.load(), memory.load(), feedback.load()]),
+  // Each section draws as soon as its own answer lands (its skeleton until then), so a slow one never holds the rest.
+  const all = useCallback(() => Promise.all([memory.load(), feedback.load(), jobs.load(), today.load()]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cards.load, today.load, jobs.load, memory.load, feedback.load]);
-  // on open and back; offers and today's lines again every minute while it's open
+    [today.load, jobs.load, memory.load, feedback.load]);
+  // on open and back; today's lines again every minute while it's open
   useFocusEffect(useCallback(() => {
     void all();
-    const id = setInterval(() => { void cards.load(); void today.load(); }, 60_000);
+    const id = setInterval(() => { void today.load(); }, 60_000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all]));
 
-  const offers = (cards.data?.cards ?? []).filter(isOffer);
-  const open = offers.filter((c) => !c.answered && c.state !== 'installed').length;
-  const sub = !cards.data ? null : open ? `${open === 1 ? 'One offer' : `${open} offers`} waiting on you` : 'Nothing waiting on you';
+  const done = today.data?.lines.length ?? null;
+  const sub = done == null ? null : done ? `${done === 1 ? 'One thing' : `${done} things`} done for you today` : 'Nothing done yet today';
 
   return (
     <LineScreen overlay={toast.node}>
@@ -61,8 +59,7 @@ export function NoraDesk() {
         contentContainerStyle={[s.content, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 16) + 48 }]}
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={C.muted}
           onRefresh={() => { setRefreshing(true); void all().finally(() => setRefreshing(false)); }} />}>
-        <LineTop title="Nora's desk" sub={sub} subColor={open ? NORA_TEXT : undefined} />
-        <Offers cards={offers} state={cards} say={toast.say} reload={cards.load} />
+        <LineTop title="Nora's desk" sub={sub} />
         {/* his goals, which she plans his days from (route /goals) */}
         <GoalsCard />
         {/* feed minutes and her lock (route /nora/screen-time); only on a build with Screen Time */}
@@ -87,69 +84,6 @@ function Trouble({ text, onRetry }: { text: string; onRetry: () => void }) {
       <Text style={t.subhead}>{text}</Text>
       <Press label="Try again" onPress={onRetry} wrap={s.start}><Text style={[t.label, { color: C.text }]}>Try again</Text></Press>
     </Group>
-  );
-}
-
-// ── offers ───────────────────────────────────────────────────────────────────────────────────────────────────────
-type Tap = { state: 'busy' | 'done'; label: string; error?: string };
-function Offers({ cards, state, say, reload }: { cards: DeskCard[]; state: Load<unknown>; say: Say; reload: () => Promise<void> }) {
-  const [taps, setTaps] = useState<Record<string, Tap>>({});
-  const tap = async (c: DeskCard, b: CardButton) => {
-    setTaps((m) => ({ ...m, [c.id]: { state: 'busy', label: b.label } }));
-    try {
-      await desk.tap(c, b);
-      setTaps((m) => ({ ...m, [c.id]: { state: 'done', label: b.label } }));
-      say(`Sent to Nora: ${b.label}`);
-      void reload();
-    } catch (e) {
-      setTaps((m) => ({ ...m, [c.id]: { state: 'busy', label: b.label, error: errText(e) } }));
-      setTimeout(() => setTaps((m) => { const n = { ...m }; delete n[c.id]; return n; }), 4000);
-    }
-  };
-  // open ones first, newest first; answered ones after
-  const sorted = [...cards].sort((a, b) => Number(!!(a.answered || taps[a.id]?.state === 'done')) - Number(!!(b.answered || taps[b.id]?.state === 'done')) || b.at.localeCompare(a.at));
-  return (
-    <Block title="Offers" sub="Things she can do for you. Nothing happens until you tap.">
-      {!state.data && !state.error ? <Loading rows={2} h={150} />
-        : !state.data ? <Trouble text={state.error ?? ''} onRetry={() => void reload()} />
-          : !cards.length ? (
-            <Empty title="No offers right now" body="When Nora spots something she can do for you, a missed slot, a stuck goal, a deadline, it shows here first." />
-          ) : sorted.map((c) => <OfferCard key={c.id} c={c} tap={taps[c.id]} onTap={(b) => void tap(c, b)} />)}
-    </Block>
-  );
-}
-
-function OfferCard({ c, tap, onTap }: { c: DeskCard; tap?: Tap; onTap: (b: CardButton) => void }) {
-  const answer = tap?.state === 'done' ? tap.label : c.answered?.label ?? (c.state === 'installed' ? 'Do it' : null);
-  const busy = tap?.state === 'busy' && !tap.error;
-  const buttons = buttonsOf(c);
-  // an idea card: what she noticed is the headline, what she offers under it; any other card: its title and body
-  const head = c.noticed && c.offer ? c.noticed : c.title;
-  const body = c.noticed && c.offer ? c.offer : c.body;
-  return (
-    <Animated.View layout={LinearTransition.duration(200)} style={[s.card, !answer && s.cardOpen]}>
-      <View style={s.row}>
-        <NGlyph name="sparkle" size={14} color={answer ? C.faint : NORA} />
-        <Text style={[t.footnote, s.flex, { color: answer ? C.faint : NORA_TEXT }]} numberOfLines={1}>{cardTypeName(c)}</Text>
-        {c.at ? <Text style={[t.footnote, t.num]}>{when(c.at)}</Text> : null}
-      </View>
-      <Text style={[t.callout, answer && { color: C.textSoft }]}>{head}</Text>
-      {body ? <Text style={t.subhead} numberOfLines={answer ? 2 : 6}>{body}</Text> : null}
-      {answer ? (
-        <Animated.View entering={FadeIn.duration(160)} style={s.row}>
-          <Glyph sf="checkmark.circle.fill" d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM8 12.5l2.5 2.5L16 9.5" size={16} color={C.muted} />
-          <Text style={t.small}>{`You said: ${answer}`}{c.answered?.at ? ` · ${when(c.answered.at)}` : ''}</Text>
-        </Animated.View>
-      ) : buttons.length ? (
-        <View style={s.buttons}>
-          {buttons.map((b, i) => (
-            <Button key={b.id} small label={b.label} kind={i === 0 ? 'accent' : 'quiet'} color={NORA}
-              busy={busy && tap?.label === b.label} disabled={busy} onPress={() => onTap(b)} />
-          ))}
-        </View>
-      ) : null}
-      {tap?.error ? <Text style={[t.caption, { color: C.danger }]}>{tap.error}</Text> : null}
-    </Animated.View>
   );
 }
 
@@ -416,8 +350,6 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   gap8: { gap: 8 },
   start: { alignSelf: 'flex-start' },
-  card: { borderRadius: 22, borderCurve: 'continuous', padding: 16, gap: 10, backgroundColor: SURF.group, borderWidth: 1, borderColor: 'transparent' },
-  cardOpen: { backgroundColor: tint(NORA, 0.08), borderColor: tint(NORA, 0.24) },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 16, paddingVertical: 11 },
   time: { width: 40, paddingTop: 2, color: C.faint },

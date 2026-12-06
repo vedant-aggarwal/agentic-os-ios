@@ -8,7 +8,7 @@ import { tap } from '@/components/Glass';
 import { C, F } from '@/theme';
 import { LIVE } from './tokens';
 
-// Swipe a job or Orca agent left to resolve it: past the threshold the row commits on release (a medium tap), and
+// Swipe a job left to resolve it: past the threshold the row commits on release (a medium tap), and
 // the list drops it. The green panel under the row says what happens and grows with the drag. A row that is still
 // working asks first (the screen shows that confirm), so the panel closes again behind it.
 

@@ -65,6 +65,16 @@ function shortDate(d: string) {
   return `${day} ${MONTHS[m - 1].slice(0, 3)}`;
 }
 
+/** The one rule for which of his tasks make up a day's plan, so every count of the day agrees (the hero's line, its
+ *  crystals and the orb's arcs, each section's "X of Y" on the phone and on the wide layout, the week view): his own
+ *  top-level tasks still open and due that day, and those done that day that had a date (a carried-over one finished
+ *  today counts; one with no date is nobody's plan, so ticking it moves no count). `doneDay` as below. */
+export function planTasks(tasks: Task[], date: string, doneDay: (iso: string) => string = istDate): Task[] {
+  return tasks.filter((x) => !x.parent && (x.owner == null || x.owner === 'me') && (
+    ((x.status === 'todo' || x.status === 'doing') && x.due === date)
+    || (x.status === 'done' && !!x.completedAt && x.due != null && doneDay(x.completedAt) === date)));
+}
+
 /** `doneDay`: the day a finished task counts for, from when it was done. The calendar's by default; the phone's Today
  *  passes his day, which rolls at 04:00 (a task ticked at 01:30 is the evening's). */
 export function deriveToday(t: TodayPayload, life: LifePayload, areas: Area[], doneDay: (iso: string) => string = istDate): TodayView {
@@ -82,7 +92,7 @@ export function deriveToday(t: TodayPayload, life: LifePayload, areas: Area[], d
 
   // Crystals: today's plan per family (due today + done today, done carry-overs included). A task with no date is
   // nobody's plan for today, so ticking one moves no count, like the section rings.
-  const counted = [...dueToday, ...doneToday.filter((x) => x.due != null)];
+  const counted = planTasks(t.tasks ?? [], t.date, doneDay);
   const families: Family[] = (['self', 'work', 'people'] as FamilyKey[]).map((key) => {
     const mineF = counted.filter((x) => { const a = aspectOf(x.area); return a && familyOf.get(a) === key; });
     return { key, total: mineF.length, done: mineF.filter((x) => x.status === 'done').length };
@@ -130,10 +140,13 @@ export function deriveToday(t: TodayPayload, life: LifePayload, areas: Area[], d
     const plan = todayRows.filter((x) => (aspectOf(x.area) ?? 'none') === key);
     const late = carriedRows.filter((r) => (r.aspect ?? 'none') === key);
     if (!plan.length && !late.length) continue;
+    // its count is the plan's (planTasks), the same as the hero's and the phone's section rings; a task done today
+    // that had no date still shows as a row, it just isn't counted
+    const mineK = counted.filter((x) => (aspectOf(x.area) ?? 'none') === key);
     sections.push({
       key, label: key === 'none' ? 'Other' : life.aspects.find((a) => a.key === key)?.name ?? key,
       color: key === 'none' ? null : ASPECT_COLOR[key],
-      done: plan.filter((x) => x.status === 'done').length, total: plan.length,
+      done: mineK.filter((x) => x.status === 'done').length, total: mineK.length,
       rows: plan.map((x) => row(x, x.status === 'done' ? 'Done' : timeOf(x), x.status !== 'done' && !!x.scheduled)),
       carried: late,
     });

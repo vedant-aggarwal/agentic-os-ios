@@ -1,4 +1,4 @@
-import type { Folder, JobBrief, NeedItem, OrcaAgent, OrcaState, ProjectCard, ProjectHome, ResolvedItem, ResolvedRead, WorkHome } from './types';
+import type { Folder, JobBrief, NeedItem, ProjectCard, ProjectHome, ResolvedItem, ResolvedRead, T3State, T3Thread, WorkHome } from './types';
 
 // Dev only (web build with `?demo`, see lib/demo.ts): the hub on sample data, for layout work without the PC.
 // The project list mirrors the seed in PROJECTS-HUB-SPEC.md section 12; jobs, ideas and tasks are samples.
@@ -84,48 +84,31 @@ export function demoProject(slug: string): ProjectHome {
   };
 }
 
-const agent = (id: string, title: string, project: string | null, state: string, min: number, extra: Partial<OrcaAgent> = {}): OrcaAgent => {
-  const at = Date.now() - min * 60_000;
-  const warm = state === 'working' || min < 60;
-  return {
-    id, kind: 'terminal', agent: 'claude', state, title, last: null, workspace: project ?? '~', path: null, project, updatedAt: new Date(at).toISOString(),
-    cache: { state: warm ? 'warm' : 'cold', lastAt: new Date(at).toISOString(), warmUntil: new Date(at + 3_600_000).toISOString(), ttlMin: 60 }, ...extra,
-  };
-};
+const thread = (id: string, title: string, project: string, status: T3Thread['status'], min: number, lastMessage: string | null, subagent = false): T3Thread => ({
+  id, title, project, status, updatedAt: ago(min), lastMessage, lastRole: lastMessage ? 'assistant' : null, subagent,
+});
 
-/** Orca on sample data: two agents working, one waiting on him, a few quiet ones, and both usage meters. */
-export function demoOrca(): OrcaState {
-  const reset = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-  return {
-    up: true, error: null, at: new Date().toISOString(),
-    agents: [
-      agent('o1', 'Work tab: Orca bridge', 'agentic-os', 'working', 1, { last: 'Wiring /work/orca into the hub store.' }),
-      agent('o2', 'Hermes heartbeat checks', 'hermes', 'blocked', 4, { last: 'Wants to run hermes cron list.' }),
-      agent('o3', 'Reel script for Sheru', 'content-os', 'working', 2, { agent: 'codex' }),
-      agent('o4', 'Reply to Skool member', null, 'done', 22, { kind: 'chat', last: 'Post the reply below as your answer.' }),
-      agent('o5', 'Nora', 'nora', 'done', 380, { kind: 'chat', last: 'I didn’t change anything in Hermes.' }),
-      agent('o6', 'BizBrain punch sync', 'bizbrain', 'done', 140, { last: 'Pushed the hourly copy agent.' }),
-    ],
-    usage: {
-      at: new Date().toISOString(),
-      claude: { status: 'ok', plan: 'max_20x', error: null, at: new Date().toISOString(), session: { usedPercent: 31, resetsAt: reset(3), reset: '4:30 pm' },
-        weekly: { usedPercent: 42, resetsAt: reset(100), reset: 'Sun, 6:30 pm' }, extra: [{ label: 'Fable', window: { usedPercent: 6, resetsAt: reset(100), reset: 'Sun, 6:30 pm' } }] },
-      codex: { status: 'ok', plan: 'plus', error: null, at: new Date().toISOString(), session: null,
-        weekly: { usedPercent: 79, resetsAt: reset(23), reset: 'Wed, 1:19 pm' }, extra: [] },
-    },
-  };
+/** T3 Code on sample data: three threads working, one waiting on him. */
+export function demoT3(): T3State {
+  const threads = [
+    thread('t2', 'Hermes heartbeat checks', 'nora-hermes', 'needs_you', 4, 'Should I restart the gateway now, or wait until the call ends? Pick one and I carry on.'),
+    thread('t1', 'Work tab: T3 status row', 'agentic-os-mobile', 'working', 1, 'Wiring /t3/threads into the hub store, then the row under the header.'),
+    thread('t3', 'Reel script for Sheru', 'content-os', 'working', 2, 'Draft two is in scripts/sheru-08.md; checking the hook against the lane rules.'),
+    thread('t4', 'Algebra reels: Unit 2 render', 'Desktop', 'working', 6, null, true),
+  ];
+  return { status: { running: true, working: 3, needsYou: 1 }, threads, error: null, at: new Date().toISOString() };
 }
 
 const resolvedItem = (id: string, title: string, project: string | null, min: number, extra: Partial<ResolvedItem> = {}): ResolvedItem => ({
-  id, kind: 'orca', ref: `o-${id}`, title, engine: 'claude', project, folder: PROJECTS.find((p) => p.slug === project)?.folders[0]?.path ?? null,
+  id, kind: 'job', ref: `j-${id}`, title, engine: 'claude', project, folder: PROJECTS.find((p) => p.slug === project)?.folders[0]?.path ?? null,
   sessionId: '93bb2093-fbaa-427f-ba2b-b8d2bcaec99c', transcript: null, chatFile: `${U}\\agentic-os-ios-ai\\data\\resolved\\${id}.md`, turns: 6,
   last: null, updatedAt: ago(min + 5), resolvedAt: ago(min), closed: true, continuedIn: [], ...extra,
 });
 const RESOLVED: ResolvedItem[] = [
   resolvedItem('r_demo1', 'BizBrain list order reversal', 'bizbrain', 12, { last: 'Send out now shows the newest bills at the top. Committed on feat/send-newest-first.' }),
-  resolvedItem('r_demo2', 'Voices page: copy button', 'agentic-os', 95, { kind: 'job', ref: 'j99', turns: 4, last: 'The copy button sits beside each take now.', continuedIn: [{ kind: 'orca', id: 'o1', at: ago(30) }] }),
+  resolvedItem('r_demo2', 'Voices page: copy button', 'agentic-os', 95, { ref: 'j99', turns: 4, last: 'The copy button sits beside each take now.', continuedIn: [{ kind: 'job', id: 'j101', at: ago(30) }] }),
   resolvedItem('r_demo3', 'Reel script for Sheru', 'content-os', 300, { engine: 'codex', turns: 9, last: 'Script v3 is in scripts/sheru-07.md.' }),
-  resolvedItem('r_demo4', 'Reply to Skool member', null, 1500, { kind: 'orca', closed: false, turns: 2, last: 'Post the reply below as your answer.' }),
+  resolvedItem('r_demo4', 'Reply to Skool member', null, 1500, { turns: 2, last: 'Post the reply below as your answer.' }),
 ];
 
 /** A resolved item's saved chat, for the preview. */

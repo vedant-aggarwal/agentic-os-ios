@@ -4,29 +4,26 @@ import type { GestureResponderEvent } from 'react-native';
 import { tap } from '@/components/Glass';
 import { SignIn } from '@/components/SignIn';
 import { openSheet } from '@/work/bus';
-import { fanOrder, useOrca, useWorkHome, work } from '@/work/store';
-import type { OrcaAgent, ProjectCard } from '@/work/types';
+import { fanOrder, useT3, useWorkHome, work } from '@/work/store';
+import type { ProjectCard } from '@/work/types';
 import { HubList, type Item, type ListHandlers, type Sec } from '@/work/ui/HubList';
 import { IdeaIcon, JobIcon, TaskIcon } from '@/work/ui/icons';
 import { useAnswered } from '@/work/ui/NeedCard';
-import { orcaLive, orcaWaiting, orcaWorking } from '@/work/ui/orca';
 import { type MenuAt, ProjectMenu } from '@/work/ui/ProjectMenu';
 import { isIdeaProject, type ProjectTab, ProjectTabs } from '@/work/ui/projects';
 import { Shell, useShellInsets } from '@/work/ui/Shell';
 import { useResolveFlow } from '@/work/ui/useResolveFlow';
 import { design } from '@/work/variants/liquid';
 
-// The Work orb's tap. Top: the Liquid head (his Claude and Codex limits as glass capsules, whether Orca is there;
-// src/work/variants/liquid), then
-// everything waiting on him, what's running (app jobs and Orca agents), his projects (Active as tiles, idea
-// projects behind a switch), what finished in Orca lately, the inbox, and what he resolved. Draws from the phone's
-// copy at once. Swipe a job or Orca row left to resolve it (its chat is saved, an Orca tab closes on the PC); hold a
-// resolved row to carry it on in a new job.
+// The Work orb's tap. Top: the Liquid head (T3 Code's status line; src/work/variants/liquid), then everything
+// waiting on him, the app jobs running, the T3 Code threads working or waiting on him (read-only: a tap shows the
+// newest message), his projects (Active as tiles, idea projects behind a switch), the inbox, and what he resolved.
+// Draws from the phone's copy at once. Swipe a job row left to resolve it (its chat is saved); hold a resolved row to
+// carry it on in a new job.
 
 const INBOX_CUT = 6;
-const RECENT_CUT = 4;
+const T3_CUT = 6;
 const RESOLVED_CUT = 4;
-const DAY = 86_400_000;
 
 const newProject = () => openSheet({ kind: 'project' });
 const QUICK = [
@@ -37,12 +34,12 @@ const QUICK = [
 
 export default function WorkHome() {
   const home = useWorkHome();
-  const orca = useOrca();
+  const t3 = useT3();
   const pad = useShellInsets(false);
   const { hidden, hide, unhide } = useAnswered();
   const [refreshing, setRefreshing] = useState(false);
   const [allInbox, setAllInbox] = useState(false);
-  const [allRecent, setAllRecent] = useState(false);
+  const [allT3, setAllT3] = useState(false);
   const [allResolved, setAllResolved] = useState(false);
   const flow = useResolveFlow();
   const [tab, setTab] = useState<ProjectTab>('active');
@@ -50,7 +47,7 @@ export default function WorkHome() {
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
-    try { await Promise.all([work.loadHome(), work.loadOrca()]); } finally { setRefreshing(false); }
+    try { await Promise.all([work.loadHome(), work.loadT3()]); } finally { setRefreshing(false); }
   }, []);
 
   const handlers = useMemo<ListHandlers>(() => ({
@@ -69,9 +66,7 @@ export default function WorkHome() {
     onResolvedHold: flow.onResolvedHold,
   }), [hide, unhide, flow.onResolve, flow.onResolvedHold]);
 
-  const agents = useMemo(() => (orca.data?.up ? orca.data.agents : []), [orca.data]);
-  // "Recent" counts back from Orca's last snapshot, so the list doesn't need a clock.
-  const orcaAt = orca.data ? Date.parse(orca.data.at) : 0;
+  const threads = useMemo(() => (t3.data?.status.running ? t3.data.threads : []), [t3.data]);
 
   const sections = useMemo<Sec[]>(() => {
     const d = home.data;
@@ -82,7 +77,6 @@ export default function WorkHome() {
       return [{ key: 'loading', data: [{ kind: 'loading', key: 'loading' }] }];
     }
     const names = new Map(d.projects.map((p) => [p.slug, p.name]));
-    const placeOf = (a: OrcaAgent) => (a.project ? names.get(a.project) ?? a.project : a.workspace && a.workspace !== '~' ? a.workspace : 'Orca');
     const out: Sec[] = [];
 
     const needs = d.needs.filter((n) => !hidden.has(n.id));
@@ -93,27 +87,25 @@ export default function WorkHome() {
       });
     }
 
-    // Live: app jobs and Orca agents together, the ones waiting on him first.
-    const liveAgents = agents.filter(orcaLive).sort((a, b) => Number(orcaWaiting(b)) - Number(orcaWaiting(a)));
-    const live: Item[] = [
-      ...liveAgents.filter(orcaWaiting).map((a): Item => ({ kind: 'orca', key: `o:${a.id}`, agent: a, where: placeOf(a) })),
-      ...d.live.map((j): Item => ({ kind: 'job', key: `j:${j.id}`, job: j, where: j.project ? names.get(j.project) ?? j.project : null })),
-      ...liveAgents.filter((a) => !orcaWaiting(a)).map((a): Item => ({ kind: 'orca', key: `o:${a.id}`, agent: a, where: placeOf(a) })),
-    ];
+    const live = d.live.map((j): Item => ({ kind: 'job', key: `j:${j.id}`, job: j, where: j.project ? names.get(j.project) ?? j.project : null }));
     if (live.length) out.push({ key: 'live', title: 'Live', count: live.length, data: live });
+
+    // T3 Code: its threads that work or wait on him, the waiting ones first (the PC sorts them).
+    if (threads.length) {
+      const cut = !allT3 && threads.length > T3_CUT + 1;
+      out.push({
+        key: 't3', title: 'T3 Code', count: threads.length,
+        data: [
+          ...(cut ? threads.slice(0, T3_CUT) : threads).map((t): Item => ({ kind: 't3', key: `t3:${t.id}`, thread: t })),
+          ...(cut ? [{ kind: 'more', key: 't3:more', label: `Show all ${threads.length}`, onPress: () => setAllT3(true) } as Item] : []),
+        ],
+      });
+    }
 
     // Projects: Active as tiles (pairs), idea projects as quiet rows.
     const ordered = fanOrder(d.projects);
     const active = ordered.filter((p) => !isIdeaProject(p));
     const ideas = ordered.filter(isIdeaProject);
-    const perProject = new Map<string, { working: number; waiting: number }>();
-    for (const a of agents) {
-      if (!a.project) continue;
-      const c = perProject.get(a.project) ?? { working: 0, waiting: 0 };
-      if (orcaWorking(a)) c.working++;
-      if (orcaWaiting(a)) c.waiting++;
-      perProject.set(a.project, c);
-    }
     const shown = tab === 'active' ? active : ideas;
     let rows: Item[];
     if (!d.projects.length) rows = [{ kind: 'empty', key: 'p:empty', text: 'No projects yet', add: { label: 'New project', onPress: newProject } }];
@@ -122,7 +114,7 @@ export default function WorkHome() {
     else {
       rows = [];
       for (let i = 0; i < active.length; i += 2) {
-        const pair = active.slice(i, i + 2).map((p) => ({ project: p, orcaWorking: perProject.get(p.slug)?.working ?? 0, orcaWaiting: perProject.get(p.slug)?.waiting ?? 0 }));
+        const pair = active.slice(i, i + 2).map((p) => ({ project: p }));
         rows.push({ kind: 'tiles', key: `pt:${pair.map((x) => x.project.slug).join('+')}`, projects: pair });
       }
     }
@@ -131,19 +123,6 @@ export default function WorkHome() {
       extra: d.projects.length ? <ProjectTabs tab={tab} counts={{ active: active.length, ideas: ideas.length }} onChange={setTab} /> : undefined,
       data: rows,
     });
-
-    // What Orca finished in the last day: open one to read it, or reply while its cache is warm.
-    const recent = agents.filter((a) => !orcaLive(a) && a.updatedAt && orcaAt - Date.parse(a.updatedAt) < DAY);
-    if (recent.length) {
-      const cut = !allRecent && recent.length > RECENT_CUT + 1;
-      out.push({
-        key: 'orca', title: 'Recent in Orca', count: recent.length,
-        data: [
-          ...(cut ? recent.slice(0, RECENT_CUT) : recent).map((a): Item => ({ kind: 'orca', key: `r:${a.id}`, agent: a, where: placeOf(a) })),
-          ...(cut ? [{ kind: 'more', key: 'orca:more', label: `Show all ${recent.length}`, onPress: () => setAllRecent(true) } as Item] : []),
-        ],
-      });
-    }
 
     const inbox: Item[] = [
       ...d.inbox.ideas.map((i): Item => ({ kind: 'idea', key: `i:${i.id}`, idea: i })),
@@ -174,29 +153,19 @@ export default function WorkHome() {
       });
     }
     return out;
-  }, [home, hidden, allInbox, allRecent, allResolved, tab, agents, orcaAt]);
+  }, [home, hidden, allInbox, allT3, allResolved, tab, threads]);
 
-  if (home.load === 'signedOut') return <SignIn onDone={() => { work.loadHome(); work.loadOrca(); }} />;
-
-  const orcaInfo = () => {
-    const o = orca.data;
-    if (!o) work.notify(orca.error ?? 'Asking your PC about Orca…');
-    else if (!o.up) work.notify(`Orca isn’t answering on your PC${o.error ? `: ${o.error}` : ''}. Open Orca there; jobs started here still run.`);
-    else {
-      const w = o.agents.filter(orcaWorking).length, q = o.agents.filter(orcaWaiting).length;
-      work.notify(`Orca is running: ${w} working${q ? `, ${q} waiting for you` : ''}. New jobs from here start in Orca, so you can follow them on the PC too.`);
-    }
-  };
+  if (home.load === 'signedOut') return <SignIn onDone={() => { work.loadHome(); work.loadT3(); }} />;
 
   const d = home.data;
   const counts = {
-    needs: (d ? d.needs.filter((n) => !hidden.has(n.id)).length : 0) + agents.filter(orcaWaiting).length,
-    live: (d ? d.live.length : 0) + agents.filter(orcaLive).length,
+    needs: (d ? d.needs.filter((n) => !hidden.has(n.id)).length : 0) + threads.filter((t) => t.status === 'needs_you').length,
+    live: (d ? d.live.length : 0) + threads.filter((t) => t.status === 'working').length,
     active: d ? d.projects.filter((p) => !isIdeaProject(p)).length : 0,
   };
   const Head = design.Header;
   const Ambient = design.Ambient;
-  const header = <Head orca={orca.data} orcaError={orca.error} onOrcaPress={orcaInfo} counts={counts} />;
+  const header = <Head t3={t3.data} t3Error={t3.error} counts={counts} />;
 
   return (
     <Shell

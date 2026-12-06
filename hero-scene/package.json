@@ -1,7 +1,7 @@
 {
   "name": "hero-scene",
   "private": true,
-  "description": "Today hero: the 3D cave and crystals, rendered in a WebView. `npm run build` writes src/hero/sceneHtml.ts.",
+  "description": "Today hero: the 3D cave and crystals, rendered in a WebView. `npm run build` writes src/hero/scene.html (three.js and the scans in assets/ packed in).",
   "scripts": {
     "build": "bun build.mjs"
   },

@@ -1,6 +1,5 @@
-import { createElement, type Ref, useEffect, useImperativeHandle, useRef } from 'react';
+import { createElement, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { POOL_HTML } from './poolHtml';
 import type { PoolHandle, PoolMsg } from './Pool';
 
 export type { PoolHandle, PoolMsg } from './Pool';
@@ -11,6 +10,13 @@ export function PoolSurface({ ref, onMessage }: { ref: Ref<PoolHandle>; onMessag
   const frame = useRef<HTMLIFrameElement | null>(null);
   const handler = useRef(onMessage);
   useEffect(() => { handler.current = onMessage; }, [onMessage]);
+  // the pool's page is its own file on the web, loaded when the logger opens rather than with the first screen
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    import('./poolHtml').then((m) => { if (live) setHtml(m.POOL_HTML); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   useImperativeHandle(ref, () => ({ send: (m) => frame.current?.contentWindow?.postMessage(m, '*') }), []);
   useEffect(() => {
     const f = (e: MessageEvent) => {
@@ -19,10 +25,11 @@ export function PoolSurface({ ref, onMessage }: { ref: Ref<PoolHandle>; onMessag
     window.addEventListener('message', f);
     return () => window.removeEventListener('message', f);
   }, []);
+  if (!html) return null;
   return (
     <View style={StyleSheet.absoluteFill}>
       {createElement('iframe', {
-        ref: frame, srcDoc: POOL_HTML, title: 'Mood',
+        ref: frame, srcDoc: html, title: 'Mood',
         style: { border: 0, width: '100%', height: '100%', display: 'block', background: 'transparent' },
       })}
     </View>

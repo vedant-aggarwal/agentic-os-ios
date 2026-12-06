@@ -1,6 +1,5 @@
-import { createElement, type Ref, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { createElement, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { PET_HTML } from './sceneHtml';
 import type { PetCfg, PetHandle, PetMsg } from './types';
 
 export const PET_OK = true;
@@ -10,8 +9,15 @@ export function PetView({ ref, cfg, onMessage }: { ref: Ref<PetHandle>; cfg: Pet
   const frame = useRef<HTMLIFrameElement | null>(null);
   const handler = useRef(onMessage);
   useEffect(() => { handler.current = onMessage; }, [onMessage]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const html = useMemo(() => PET_HTML.replace('/*CFG*/null', () => JSON.stringify(cfg)), []);
+  // the pet's page is its own file on the web, loaded when a pet first draws rather than with the first screen;
+  // the instance's settings go in once, as before
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    import('./sceneHtml').then((m) => { if (live) setHtml(m.PET_HTML.replace('/*CFG*/null', () => JSON.stringify(cfg))); }).catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useImperativeHandle(ref, () => ({ send: (m) => frame.current?.contentWindow?.postMessage(m, '*') }), []);
   useEffect(() => {
     const f = (e: MessageEvent) => {
@@ -20,6 +26,7 @@ export function PetView({ ref, cfg, onMessage }: { ref: Ref<PetHandle>; cfg: Pet
     window.addEventListener('message', f);
     return () => window.removeEventListener('message', f);
   }, []);
+  if (!html) return null;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {createElement('iframe', {

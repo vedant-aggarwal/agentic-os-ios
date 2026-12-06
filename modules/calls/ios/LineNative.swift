@@ -96,6 +96,15 @@ public final class AosLineModule: Module {
     Function("repostTokens") {
       DispatchQueue.main.async { LineActivities.shared.repost(); TodayActivities.shared.repost() }
     }
+
+    /// "Show plan on Lock Screen" (TodayNative.swift): read and set. Off ends the Today Live Activity now.
+    Function("todayLiveEnabled") { () -> Bool in
+      TodayActivities.shared.enabled
+    }
+
+    Function("setTodayLive") { (on: Bool) in
+      DispatchQueue.main.async { TodayActivities.shared.setEnabled(on) }
+    }
   }
 }
 

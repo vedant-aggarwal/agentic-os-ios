@@ -3,22 +3,20 @@ import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SignIn } from '@/components/SignIn';
 import { openSheet } from '@/work/bus';
-import { useOrca, useProjectHome, useResolvedList, work } from '@/work/store';
+import { useProjectHome, useResolvedList, work } from '@/work/store';
 import { HubList, type Item, type ListHandlers, type Sec } from '@/work/ui/HubList';
 import { IdeaIcon, JobIcon, SettingsIcon, TaskIcon } from '@/work/ui/icons';
 import { useAnswered } from '@/work/ui/NeedCard';
-import { orcaLive, orcaWaiting } from '@/work/ui/orca';
 import { ProjectHeader } from '@/work/ui/ProjectHeader';
 import type { QuickAction } from '@/work/ui/QuickBar';
 import { Shell } from '@/work/ui/Shell';
 import { useResolveFlow } from '@/work/ui/useResolveFlow';
 
-// One project: what waits on him, what runs (app jobs and its Orca agents), its ideas and tasks, past jobs, its
-// recent Orca agents, outside sessions, uncommitted changes, and what was resolved here (swipe a job or agent left
-// to resolve it; hold a resolved row to carry it on). The header draws at once from the hub's project card while the full ProjectHome loads.
+// One project: what waits on him, the jobs running, its ideas and tasks, past jobs, outside sessions, uncommitted
+// changes, and what was resolved here (swipe a job left to resolve it; hold a resolved row to carry it on). The
+// header draws at once from the hub's project card while the full ProjectHome loads.
 
 const JOBS_CUT = 8;
-const ORCA_CUT = 4;
 const RESOLVED_CUT = 3;
 
 export default function ProjectHome() {
@@ -30,15 +28,12 @@ export default function ProjectHome() {
   const { hidden, hide, unhide } = useAnswered();
   const [refreshing, setRefreshing] = useState(false);
   const [allJobs, setAllJobs] = useState(false);
-  const [allOrca, setAllOrca] = useState(false);
   const [allResolved, setAllResolved] = useState(false);
-  const orca = useOrca();
   const flow = useResolveFlow();
   const resolvedAll = useResolvedList();
   const resolved = useMemo(() => resolvedAll.filter((r) => r.project === slug), [resolvedAll, slug]);
-  const agents = useMemo(() => (orca.data?.up ? orca.data.agents.filter((a) => a.project === slug) : []), [orca.data, slug]);
 
-  const reload = useCallback(() => Promise.all([work.loadProject(slug), work.loadHome(), work.loadOrca()]), [slug]);
+  const reload = useCallback(() => Promise.all([work.loadProject(slug), work.loadHome()]), [slug]);
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try { await reload(); } finally { setRefreshing(false); }
@@ -68,13 +63,7 @@ export default function ProjectHome() {
       out.push({ key: 'needs', title: 'Needs you', count: needs.length, data: needs.map((n): Item => ({ kind: 'need', key: `n:${n.id}`, need: n })) });
     }
     const liveIds = new Set(data.live.map((j) => j.id));
-    // Live: this project's app jobs and Orca agents, the ones waiting on him first.
-    const liveAgents = agents.filter(orcaLive);
-    const live: Item[] = [
-      ...liveAgents.filter(orcaWaiting).map((a): Item => ({ kind: 'orca', key: `o:${a.id}`, agent: a })),
-      ...data.live.map((j): Item => ({ kind: 'job', key: `l:${j.id}`, job: j })),
-      ...liveAgents.filter((a) => !orcaWaiting(a)).map((a): Item => ({ kind: 'orca', key: `o:${a.id}`, agent: a })),
-    ];
+    const live = data.live.map((j): Item => ({ kind: 'job', key: `l:${j.id}`, job: j }));
     if (live.length) out.push({ key: 'live', title: 'Live', count: live.length, data: live });
 
     const ideas = data.ideas.filter((i) => i.status !== 'archived');
@@ -103,17 +92,6 @@ export default function ProjectHome() {
         ],
       });
     }
-    const done = agents.filter((a) => !orcaLive(a));
-    if (done.length) {
-      const cut = !allOrca && done.length > ORCA_CUT + 1;
-      out.push({
-        key: 'orca', title: 'In Orca', count: done.length,
-        data: [
-          ...(cut ? done.slice(0, ORCA_CUT) : done).map((a): Item => ({ kind: 'orca', key: `r:${a.id}`, agent: a })),
-          ...(cut ? [{ kind: 'more', key: 'orca:more', label: `Show all ${done.length}`, onPress: () => setAllOrca(true) } as Item] : []),
-        ],
-      });
-    }
     if (data.sessions.length) {
       out.push({ key: 'sessions', title: 'Sessions', count: data.sessions.length, data: data.sessions.map((x): Item => ({ kind: 'session', key: `s:${x.id}`, session: x })) });
     }
@@ -135,7 +113,7 @@ export default function ProjectHome() {
       });
     }
     return out;
-  }, [data, slot.load, slot.error, project?.name, hidden, allJobs, allOrca, allResolved, resolved, agents, slug, reload]);
+  }, [data, slot.load, slot.error, project?.name, hidden, allJobs, allResolved, resolved, slug, reload]);
 
   if (slot.load === 'signedOut') return <SignIn onDone={() => { reload(); }} />;
 

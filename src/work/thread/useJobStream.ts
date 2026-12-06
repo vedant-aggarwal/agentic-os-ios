@@ -25,7 +25,9 @@ export type JobStream = State & {
   apply: (job: Partial<JobFull> | null, evs?: JobEvent[]) => void;
 };
 
-const TAIL = 200;
+// The newest events a thread opens with; older ones come a page at a time as he scrolls up (loadOlder). The PC cuts
+// long tool output to its last lines in these pages (server/hub-shape.ts phoneEvent).
+const TAIL = 100;
 const CACHED = 80; // events kept on the phone per job
 const INITIAL: State = { job: null, events: [], load: 'loading', error: null, live: false, more: false, older: 'idle' };
 

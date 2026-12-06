@@ -316,7 +316,7 @@ const s = StyleSheet.create({
   itemLine: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: SURF.line },
   struck: { textDecorationLine: 'line-through', color: C.faint },
   act: { flexShrink: 0 },
-  small: { height: 40, minWidth: 64, paddingHorizontal: 16, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: SURF.raised },
+  small: { height: 44, minWidth: 64, paddingHorizontal: 16, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: SURF.raised },
   draft: { borderLeftWidth: 2, borderColor: tint(C.text, 0.24), paddingLeft: 12 },
   cancel: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
 });

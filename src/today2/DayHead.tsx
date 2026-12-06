@@ -40,8 +40,8 @@ export function DayHead({ day, live, onDay, onToday, onPick, onWeek }: {
           else if (a === 'week') onWeek();
         }}
         style={st.name}>
-        <Text style={t.title3} numberOfLines={1}>{word}</Text>
-        <Text style={[t.small, t.num]} numberOfLines={1}>{subLine(day, live)}</Text>
+        <Text style={t.title3}>{word}</Text>
+        <Text style={[t.small, t.num]}>{subLine(day, live)}</Text>
       </View>
       {day !== live ? (
         <Press label="Back to today" onPress={onToday} feel="tick" scale={0.95} style={st.today}>
@@ -71,7 +71,7 @@ export function DayPill({ top, day, live, onToday, onPick }: { top: number; day:
         <Pressable accessibilityRole="button" accessibilityLabel={`On ${word}, ${longDay(day)}. Go to a day`} onPress={onPick} hitSlop={6}
           style={({ pressed }) => [st.pillDay, pressed && { opacity: 0.6 }]}>
           <Icon name="calendar" size={15} color={C.textSoft} />
-          <Text style={st.pillText} numberOfLines={1}>{word}</Text>
+          <Text style={st.pillText}>{word}</Text>
         </Pressable>
         <View style={st.pillRule} />
         <Pressable accessibilityRole="button" accessibilityLabel="Back to today" onPress={onToday} hitSlop={6}
@@ -86,16 +86,16 @@ export function DayPill({ top, day, live, onToday, onPick }: { top: number; day:
 const st = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 4, height: HEAD_H },
   name: { flex: 1, minWidth: 0 },
-  today: { height: 32, paddingHorizontal: 14, borderRadius: 16, backgroundColor: SURF.raised, justifyContent: 'center' },
+  today: { height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: SURF.raised, justifyContent: 'center' },
   todayText: { fontFamily: F.semibold, fontSize: 14, lineHeight: 20, color: C.text },
   pillWrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
   pill: {
-    flexDirection: 'row', alignItems: 'center', height: 36, borderRadius: 18, backgroundColor: 'rgba(30,31,35,0.94)',
+    flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: 22, backgroundColor: 'rgba(30,31,35,0.94)',
     boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
   },
-  pillDay: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 36, paddingLeft: 12, paddingRight: 10, maxWidth: 220 },
+  pillDay: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 44, paddingLeft: 14, paddingRight: 10 },
   pillText: { flexShrink: 1, fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.textSoft },
   pillRule: { width: StyleSheet.hairlineWidth, height: 18, backgroundColor: 'rgba(255,255,255,0.2)' },
-  pillToday: { height: 36, paddingLeft: 10, paddingRight: 14, justifyContent: 'center' },
+  pillToday: { height: 44, paddingLeft: 10, paddingRight: 16, justifyContent: 'center' },
   pillTodayText: { fontFamily: F.semibold, fontSize: 14, lineHeight: 20, color: C.text },
 });

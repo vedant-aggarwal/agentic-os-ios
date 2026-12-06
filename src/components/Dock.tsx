@@ -40,6 +40,13 @@ export function orbFromBottom(bottom: number) {
   return Math.max(bottom, 12) + 12 + BAR_H / 2 + 16;
 }
 
+/** How much of the screen's bottom the dock covers, from the bottom edge up to the top of the orb's ring, plus a gap:
+ *  every page that scrolls under the dock (Today, Home, an aspect page, Nora's lists) ends with this much padding, so its
+ *  last row scrolls clear of the bar instead of sitting under it. */
+export function dockInset(bottom: number) {
+  return Math.max(bottom, 12) + 12 + BAR_H - ORB_TOP + 24;
+}
+
 // The dial the ring opens into: each ring section grows out along its own angle into a wedge at r140, 36 thick
 const DIAL_R = 140;
 const DIAL_W = 36;
@@ -358,8 +365,10 @@ function WorkOrb({ fan }: { fan: ReturnType<typeof useWorkOrb> }) {
   );
 }
 
-export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onMood, onSay, hidden = false }: {
+export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onMood, onSay, hidden = false, active = true }: {
   bottom: number; width: number; aspects: AspectProgress; onNotBuilt: (what: string) => void;
+  /** Today is in front and the app in the foreground: the orb turns only then (a page pushed over Today hides it). */
+  active?: boolean;
   /** the +'s quick action Log mood: the mood logger, flying out of the + */ onMood?: (from: { x: number; y: number }) => void;
   /** a quick action's toast (a glass of water, with Undo) */ onSay?: (text: string, action?: { label: string; onPress: () => void }) => void;
   /** Let go on a wedge: open that aspect's page. */
@@ -378,7 +387,7 @@ export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onM
   const cx = width / 2, cy = height - lift - BAR_H + 16; // the orb's centre on screen
   const orb = useScale(0.93);
   const ui = useNora();
-  const t = useTurn(!ui.call && !ui.chat); // still while a call or chat covers it
+  const t = useTurn(active && !ui.call && !ui.chat); // still while a call or chat covers it, or Today isn't in front
   // where Nora's pages grow from: the Home orb, the chat button, the orb itself
   const left = (width - total) / 2, rowY = height - lift - BAR_H / 2;
   const homeAt = { x: left + SIDE / 2, y: rowY };
@@ -400,6 +409,11 @@ export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onM
   const open = useSharedValue(0); // the dial
   const ringFade = useAnimatedStyle(() => ({ opacity: open.value > 0.001 ? 0 : 1 })); // the wedges take over
   const [pick, setPick] = useState(-1);
+  // The dial (nine wedges, three bands, nine names: hundreds of views) is drawn only from the touch that opens it until
+  // its close has played out, not all day under the dock.
+  const [dial, setDial] = useState(false);
+  const dialOff = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (dialOff.current) clearTimeout(dialOff.current); }, []);
   const away = useSharedValue(0); // 1 = dropped below the screen edge
   useEffect(() => { away.set(withSpring(hidden ? 1 : 0, CLOSE)); }, [hidden, away]);
   const awayStyle = useAnimatedStyle(() => ({ opacity: 1 - away.value, transform: [{ translateY: away.value * 180 }] }));
@@ -414,6 +428,8 @@ export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onM
     setPick(-1);
     open.set(withSpring(0, CLOSE));
     orb.set(1);
+    if (dialOff.current) clearTimeout(dialOff.current);
+    dialOff.current = setTimeout(() => setDial(false), 700); // CLOSE settles in about 380 ms
   };
 
   // The dial starts opening the moment the orb is touched; the ring sections grow straight out.
@@ -422,6 +438,8 @@ export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onM
     st.ox = n.pageX - n.locationX + ORB / 2; // orb centre in page coordinates
     st.oy = n.pageY - n.locationY + ORB / 2;
     st.x0 = n.pageX; st.y0 = n.pageY; st.t0 = Date.now(); st.ts = n.timestamp || 0; st.moved = false; st.pick = -1;
+    if (dialOff.current) clearTimeout(dialOff.current);
+    setDial(true);
     open.set(withSpring(1, OPEN));
     orb.set(1.04);
     tap(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
@@ -461,7 +479,7 @@ export function Dock({ bottom, width, aspects, onNotBuilt, onAspect, onHome, onM
   return (
     <>
       <NoraUnder home={homeAt} />
-      <DialLayer cx={cx} cy={cy} open={open} pick={pick} aspects={aspects} />
+      {dial ? <DialLayer cx={cx} cy={cy} open={open} pick={pick} aspects={aspects} /> : null}
       <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} style={[s.wrap, { width: total, bottom: lift }, awayStyle]}>
         <SideOrb label={`${onHome ? 'Home: back to Today' : ui.home ? 'Close Home' : 'Home: what Nora has ready for you'}${needsYou ? `. ${needsYou === 1 ? '1 call needs' : `${needsYou} calls need`} you` : ''}`}
           side="left" on={!onHome && ui.home} badge={ui.home ? 0 : needsYou}

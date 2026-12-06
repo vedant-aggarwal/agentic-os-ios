@@ -21,8 +21,7 @@
 //     romance            people, person/<id>, debriefs, primer, out
 //     life/score         (*) the life module's wheel push: growth/score (src/lib/aspectLinks.ts holds the aliases)
 //   job/<id>             a job's thread in the Projects hub (a route)
-//   orca/<id>            an Orca agent's thread (a route)
-//   work[/jobs|/ideas|/<project>|/job/<id>|/orca/<id>|/resolved/<id>]  the Projects hub or one of its pages (a route)
+//   work[/jobs|/ideas|/<project>|/job/<id>|/resolved/<id>]  the Projects hub or one of its pages (a route)
 //   term/<id>            an agent terminal's "needs you" / "finished" push: the Projects hub (no terminal view yet)
 //   nora[/chat|/call]    Nora: chat, or a call (?id=<call id> to join one that is ringing)
 //   nora/desk            Nora's desk (a route, src/nora/desk): her offers, today, her jobs, memory and nudges
@@ -45,6 +44,7 @@
 
 import { router } from 'expo-router';
 import { SECTION_TARGETS } from './aspectLinks';
+import { DEV_LABS } from './flags';
 import { plog } from './log';
 
 export type Link = { target: string; parts: string[]; query: Record<string, string>; url: string };
@@ -54,8 +54,8 @@ type Handler = (link: Link) => void;
 const ON_TODAY = new Set([...SECTION_TARGETS, 'today', 'nora', 'tasks', 'voice']);
 /** Targets drawn over whatever screen is open: delivered where he is. */
 const OVER_ANY = new Set(['record', 'task']);
-/** Routes that aren't links: dev pages reached by path. */
-const PLAIN_ROUTES = new Set(['petlab']);
+/** Routes that aren't links: dev pages reached by path (a dev build only, src/lib/flags.ts). */
+const PLAIN_ROUTES = new Set(DEV_LABS ? ['petlab'] : []);
 /** Projects hub words that mean the hub itself, not a project called that. */
 const HUB_WORDS = new Set(['jobs', 'ideas', 'inbox', 'hub', 'night', 'sessions']);
 
@@ -87,7 +87,6 @@ export function routeFor(link: Link): string | null {
   const [a, b] = link.parts;
   switch (link.target) {
     case 'job': return a ? `/work/job/${enc(a)}` : '/work';
-    case 'orca': return a ? `/work/orca/${enc(a)}` : '/work';
     case 'term': return '/work';
     case 'nora': {
       const p = a?.toLowerCase();
@@ -102,8 +101,9 @@ export function routeFor(link: Link): string | null {
     }
     case 'work':
       if (!a || HUB_WORDS.has(a.toLowerCase())) return '/work';
-      if ((a === 'job' || a === 'orca' || a === 'resolved') && b) return `/work/${a}/${enc(b)}`;
-      return `/work/${enc(a)}`; // a project page (or work/fan-lab)
+      if ((a === 'job' || a === 'resolved') && b) return `/work/${a}/${enc(b)}`;
+      if (a.toLowerCase() === 'fan-lab' && !DEV_LABS) return '/work';
+      return `/work/${enc(a)}`; // a project page (or work/fan-lab in a dev build)
     default: return null;
   }
 }

@@ -8,7 +8,7 @@ import {
 // loop drawn from a clock turns a whole number of times per lap, so laps join without a seam, and pausing keeps the
 // phase. Clocks stop when the screen loses focus and never start under Reduce Motion.
 
-/** The header's lap: waves turn 3 or 2 times in it, bubbles 2 to 4, the Orca dot breathes 3 times. */
+/** The header's lap: waves turn 3 or 2 times in it, bubbles 2 to 4, the status dot breathes 3 times. */
 export const LAP = 12_000;
 
 function spin(t: SharedValue<number>, ms: number) {

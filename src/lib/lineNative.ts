@@ -11,7 +11,8 @@ import { openLink } from './links';
 //   Blocking: the list goes into the keychain group the extensions share; the Call Directory extension
 //     (targets/calldirectory) reads it when iOS reloads it.
 //   Live Activity tokens (kinds linestart and line) go to POST /devices natively at launch; JS asks for a repost
-//     after sign-in.
+//     after sign-in. The repost also brings the Today Live Activity up to date (or starts it), which native code
+//     does by itself on every return to the front too.
 //   Links: a notification's Take over or Listen, or the Live Activity's Take over, open the call's screen through
 //     an event (or, when JS wasn't running yet, a link kept until JS takes it).
 
@@ -43,6 +44,9 @@ type Native = {
   directoryStatus(): Promise<string>;
   openDirectorySettings(): Promise<boolean>;
   repostTokens(): void;
+  /** 5.2.0 builds on: the Today Live Activity's "Show plan on Lock Screen" switch (TodayNative.swift). */
+  todayLiveEnabled?(): boolean;
+  setTodayLive?(on: boolean): void;
   addListener(event: 'audio' | 'link', fn: (e: Record<string, unknown>) => void): Sub;
 };
 const native = Platform.OS === 'ios' ? requireOptionalNativeModule<Native>('AosLine') : null;
@@ -102,6 +106,12 @@ export const lineNative = {
 
   // ── Live Activity tokens ──
   repostTokens: () => { try { native?.repostTokens(); } catch {} },
+
+  // ── the Today Live Activity's switch (kept on the phone; AccountSheet also tells the PC) ──
+  todayLiveSupported: () => typeof native?.setTodayLive === 'function',
+  todayLiveEnabled: (): boolean => { try { return native?.todayLiveEnabled?.() ?? true; } catch { return true; } },
+  /** Off ends the running Today activity at once; on starts it when the plan has something to show. */
+  setTodayLive: (on: boolean) => { try { native?.setTodayLive?.(on); } catch {} },
 
   /** Opens the links native code hands over; returns the cleanup. The event only says one is waiting: taking it is
    *  what opens it, so a link is opened once even when the event and a foreground both see it. */

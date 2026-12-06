@@ -20,7 +20,8 @@ import { ASPECT_COLOR, C, F, type AspectKey } from '@/theme';
 import { count, MEALS, routineFlags, type CheckId, type Day, type RoutineItem, type SkipId } from './day';
 import { EditActions, RoutineEditor } from './RoutineEdit';
 import { HoldMenu, LineSheet, MealPopup, WakeDial, type HoldTarget } from './overlays';
-import { CardRow, Dots, Group, Link, NORA, NORA_TEXT, PhotoSlot, Row, Section, Segmented, settleOrder, SubLabel, Tick, type Steady } from './parts';
+import { CardRow, Chevron, Dots, Group, Link, NORA, NORA_TEXT, PhotoSlot, Row, Section, Segmented, settleOrder, SubLabel, Tick, type Steady } from './parts';
+import { useFold } from './fold';
 import type { RingPart } from './Ring';
 import type { Say } from './TodayPlan';
 import { dayPhrase, dayWord } from './when';
@@ -36,8 +37,9 @@ const SHOWN_CARDS = 10;
 
 type Built = { key: string; finished: boolean; node: ReactNode };
 
-export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onRestoreTask, onTypeMeal, say, hide, onHome }: {
-  d: Day; body: BodyToday | null; now: number; onOpen: (link: string) => void; onToggleTask: (id: string) => void;
+export function Plan({ d, body, inGym = false, now, onOpen, onToggleTask, onCancelTask, onRestoreTask, onTypeMeal, say, hide, onHome }: {
+  d: Day; body: BodyToday | null; now: number;
+  /** he is at the gym now (TodayPlan): the gym card's figure moves */ inGym?: boolean; onOpen: (link: string) => void; onToggleTask: (id: string) => void;
   /** cancel a task for today (a repeating one skips to its next), and bring it back */
   onCancelTask: (id: string) => void; onRestoreTask: (id: string) => void;
   /** a meal typed instead of photographed: opens the line for it */ onTypeMeal: (id: FrameId) => void;
@@ -144,7 +146,8 @@ export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onResto
         onCancel={live ? cancelTask : undefined} onRestore={restoreTask} onOpen={openOf} onHold={holdOf} more={Math.max(0, list.length - SHOWN_CARDS)} onMore={() => onHome(k)} />
     );
   };
-  const dueOf = (k: AspectKey | 'none') => (T.get(k) ?? []).filter((x) => x.due === d.taskDay);
+  // a section's tasks for its ring: the day's plan (lib/today planTasks), the same tasks the hero and the wide layout count
+  const dueOf = (k: AspectKey | 'none') => d.tasks.plan.get(k) ?? [];
 
   // ── due now: late and due-today open tasks, any aspect, plus what Nora waits on him for ──
   const tagsRead = useGet<{ tags: Record<string, Tag> }>(DEMO ? null : '/mod/tasknora/tags');
@@ -242,12 +245,12 @@ export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onResto
             color={A.body} onPress={() => (woke ? setDial(true) : void logWake())}
             right={live ? <Clock now={now} onPress={() => setDial(true)} /> : undefined} />
           {showDrink ? (
-            <Row title="Wake-up drink" sub="Hot water, lemon, ginger, chia seeds, honey, raw garlic" color={A.body} lines={1}
+            <Row title="Wake-up drink" sub="Hot water, lemon, ginger, chia seeds, honey, raw garlic" color={A.body}
               right={live ? <PhotoSlot st={cap.frames.drink} label="Wake-up drink" onPress={() => void shoot('drink')} /> : undefined}
               {...routineActs('Wake-up drink', 'wake-drink', drink, () => tick('drink', !drink), (v) => cap.skip('drink', v))} />
           ) : null}
         </Group>
-        {body && live ? <GymCard body={body} onOpen={() => onOpen('body/gym')} /> : null}
+        {body && live ? <GymCard body={body} inGym={inGym} onOpen={() => onOpen('body/gym')} /> : null}
         {/* another day's gym: a workout finished that day, or not; Body has the sessions */}
         {live ? null : (
           <Group>
@@ -331,7 +334,7 @@ export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onResto
             return (
               <View key={g.id} style={[st.app, done && { backgroundColor: tint(A.mind, 0.1) }]}>
                 <View style={st.appTop}>
-                  <Text numberOfLines={1} style={st.appName}>{g.name}</Text>
+                  <Text style={st.appName}>{g.name}</Text>
                   <Tick done={done} color={A.mind} size={22} label={played && !done ? `${g.name}, an extra today` : `${g.name} done`} onPress={() => tick(g.id, !done)} />
                 </View>
                 <Link text={played && !done ? 'Extra' : g.cap} out onPress={() => { Linking.openURL(g.url).catch(() => Linking.openURL(g.web).catch(() => {})); }} />
@@ -411,7 +414,7 @@ export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onResto
                 <Text style={[t.caption]}>{i.reason}</Text>
                 <Tick done={d.on(i.id)} color={A.soul} size={22} label={`${i.name}, kept today`} onPress={() => check(i.id)} passive />
               </View>
-              <Text numberOfLines={2} style={st.leaveName}>{i.name}</Text>
+              <Text style={st.leaveName}>{i.name}</Text>
             </Pressable>
           ))}
         </View>
@@ -439,16 +442,24 @@ export function Plan({ d, body, now, onOpen, onToggleTask, onCancelTask, onResto
   const nextOrder = still ? order : [...order.filter((k) => fin.includes(k)), ...fin.filter((k) => !order.includes(k))];
   if (nextOrder.join() !== order.join()) setOrder(nextOrder);
   const open = sections.filter((x) => !nextOrder.includes(x.key));
+  const [doneOpen, toggleDone] = useFold('today-done');
   const done = nextOrder.map((k) => sections.find((x) => x.key === k)!).filter(Boolean);
 
   return (
     <View style={st.wrap}>
       {dueNow}
       {open.map((x) => x.node)}
+      {/* finished sections fold under one line with their count; open or shut is remembered (today2/fold) */}
       {done.length ? (
-        <View style={st.doneHead}><Text style={[t.section, { color: C.faint }]}>{live ? 'Done today' : 'Done'}</Text><View style={st.doneRule} /></View>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: doneOpen }}
+          accessibilityLabel={`${live ? 'Done today' : 'Done'}, ${done.length} ${done.length === 1 ? 'section' : 'sections'}`}
+          onPress={() => { haptic.tick(); toggleDone(); }} style={({ pressed }) => [st.doneHead, pressed && { opacity: 0.6 }]}>
+          <Text style={[t.section, { color: C.faint }]}>{`${live ? 'Done today' : 'Done'} (${done.length})`}</Text>
+          <View style={st.doneRule} />
+          <View style={{ transform: [{ rotate: doneOpen ? '-90deg' : '90deg' }] }}><Chevron /></View>
+        </Pressable>
       ) : null}
-      {done.map((x) => x.node)}
+      {doneOpen ? done.map((x) => x.node) : null}
       <WakeDial open={dial} now={live ? now : Date.parse(`${d.day}T16:00:00+05:30`)} wakeHm={wakeHm} day={live ? undefined : phrase} onClose={() => setDial(false)}
         onSave={async (hmv) => { setDial(false); try { undoable(`Woke at ${hmv}`, await cap.wake(hmv)); } catch (e) { fail(e); } }} />
       <MealPopup meal={meal} st={meal ? cap.frames[meal.id] : undefined} onClose={() => setMeal(null)} onPhoto={() => { const m = meal; setMeal(null); if (m) void shoot(m.id); }}
@@ -475,10 +486,10 @@ function Habit({ name, big, unit, done, color, onTick, onOpen, foot }: {
       onPress={() => { haptic.medium(); onTick(); }} onLongPress={() => { haptic.success(); onOpen(); }} delayLongPress={400}
       style={({ pressed }) => [st.habit, done && { backgroundColor: tint(color, 0.1) }, pressed && { transform: [{ scale: 0.97 }] }]}>
       <View style={st.appTop}>
-        <Text style={st.habitBig} numberOfLines={1}>{big}{unit ? <Text style={t.caption}>{` ${unit}`}</Text> : null}</Text>
+        <Text style={st.habitBig}>{big}{unit ? <Text style={t.caption}>{` ${unit}`}</Text> : null}</Text>
         <Tick done={done} color={color} size={22} label={`${name}${done ? ', done' : ''}`} onPress={onTick} passive />
       </View>
-      <Text numberOfLines={1} style={st.habitName}>{name}</Text>
+      <Text style={st.habitName}>{name}</Text>
       {foot ?? <View style={{ height: 16 }} />}
     </Pressable>
   );
@@ -490,7 +501,7 @@ function Clock({ now, onPress }: { now: number; onPress: () => void }) {
   const hand = (deg: number, len: number) => ({ x: 18 + len * Math.sin((deg * Math.PI) / 180), y: 18 - len * Math.cos((deg * Math.PI) / 180) });
   const hh = hand(h * 30, 8), mm = hand(m * 6, 12);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Set the wake time on a dial" onPress={onPress} hitSlop={6} style={st.clockWrap}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Set the wake time on a dial" onPress={onPress} style={st.clockWrap}>
       <ClockSvg hh={hh} mm={mm} />
     </Pressable>
   );
@@ -508,7 +519,11 @@ function ClockSvg({ hh, mm }: { hh: { x: number; y: number }; mm: { x: number; y
 }
 
 function NoraButton({ text, onPress }: { text: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} hitSlop={6} style={st.noraBtn}><Text style={st.noraBtnText}>{text}</Text></Pressable>;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={st.noraHit}>
+      <View style={st.noraBtn}><Text style={st.noraBtnText}>{text}</Text></View>
+    </Pressable>
+  );
 }
 
 /** Cards that belong to a parent row hang off a thin line in its colour, so it reads as "under this". */
@@ -527,23 +542,24 @@ export { Dots, NORA, NORA_TEXT };
 const st = StyleSheet.create({
   wrap: { gap: 28 },
   tiles: { flexDirection: 'row', gap: 8 },
-  habit: { flex: 1, height: 96, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
+  habit: { flex: 1, minHeight: 96, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
   habitBig: { fontFamily: F.semibold, fontSize: 24, lineHeight: 28, letterSpacing: -0.5, color: C.text, fontVariant: ['tabular-nums'], flexShrink: 1 },
   habitName: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.text },
   appTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 },
-  app: { flex: 1, height: 64, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
+  app: { flex: 1, minHeight: 64, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
   appName: { fontFamily: F.medium, fontSize: 16, lineHeight: 21, color: C.text, flexShrink: 1 },
-  leave: { flex: 1, height: 112, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
+  leave: { flex: 1, minHeight: 112, borderRadius: 20, backgroundColor: C.glass, padding: 12, justifyContent: 'space-between' },
   leaveName: { fontFamily: F.medium, fontSize: 15, lineHeight: 20, color: C.text },
   rightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   water: { paddingHorizontal: 16, paddingVertical: 12 },
   links: { flexDirection: 'row', gap: 14, paddingBottom: 10, marginTop: -6 },
-  clockWrap: { width: 36, height: 36 },
+  clockWrap: { width: 44, height: 44, margin: -4, alignItems: 'center', justifyContent: 'center' }, // a 36 pt dial, 44 to the finger
+  noraHit: { paddingVertical: 6, marginVertical: -6 }, // 44 pt tall to the finger, 32 in the layout
   noraBtn: { height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: tint(NORA, 0.16), justifyContent: 'center' },
   noraBtnText: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: NORA_TEXT },
   thread: { flexDirection: 'row', gap: 12, marginTop: -4 },
   threadLine: { width: 2, marginLeft: 21, borderRadius: 1, marginBottom: 12 },
-  doneHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  doneHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
   due: { gap: 10 },
   dueHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginLeft: 4, marginRight: 4 },
   dueCount: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.textSoft },

@@ -188,7 +188,7 @@ function BallFace({ size, id }: { size: number; id: string }) {
   );
 }
 
-/** An empty tube: no account, nothing read yet, or Orca away. */
+/** An empty tube: no account, or nothing read yet. */
 export function EmptyTube({ w, h }: { w: number; h: number }) {
   const id = svgId(useId());
   return (

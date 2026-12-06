@@ -1,15 +1,11 @@
 import { API, ApiError, currentToken } from '@/lib/api';
 import type {
-  ContinueResolved, EngineHealth, FolderSuggestion, Idea, JobDiff, JobEvent, JobFull, NewJob, OrcaAgent, OrcaControl, OrcaLaunch, OrcaRead, OrcaState, ProjectCard,
-  ProjectHome, ResolvedItem, ResolvedRead, ResolveResult, Task, WorkHome,
+  ContinueResolved, EngineHealth, FolderSuggestion, Idea, JobDiff, JobEvent, JobFull, NewJob, ProjectCard,
+  ProjectHome, ResolvedItem, ResolvedRead, ResolveResult, T3State, Task, WorkHome,
 } from './types';
 
 // Thin client for the hub's routes (contract in ./types.ts). GETs remember their ETag so an unchanged answer is a
 // 304 with no body; writes carry an Idempotency-Key so a retried write never lands twice.
-
-/** Continue on phone (POST /orca/agents/:id/continue): the terminal agent now carrying an Orca chat tab on, null until
- *  it reports in (note says what happened); again: it was carried on before and that terminal is still open. */
-export type OrcaCarry = { agent: OrcaAgent | null; terminal: string | null; again: boolean; note: string | null };
 
 const etags = new Map<string, string>();
 let seq = 0;
@@ -85,31 +81,14 @@ export const workApi = {
     must(call<JobDiff>(`/jobs/${id}/diff?turn=${turn}${file ? `&file=${encodeURIComponent(file)}` : ''}`)),
   revert: (id: string, turn: number) => must(call<{ ok: boolean }>(`/jobs/${id}/revert`, { method: 'POST', body: { turn } })),
 
-  /** null = unchanged since the last call (304). */
-  orca: () => call<OrcaState>('/work/orca', { etag: true }),
-  orcaRead: (id: string, limit = 40) => must(call<OrcaRead>(`/orca/agents/${encodeURIComponent(id)}?limit=${limit}`)),
-  /** force: send even though the prompt cache went cold (the PC answers 428 without it). deny: it is on a permission
-   *  prompt; the PC denies that first, then sends this as the next message. queued: it was working, so the message
-   *  waits in its input until the turn ends. */
-  orcaPrompt: (id: string, text: string, key: string, opts: { force?: boolean; deny?: boolean } = {}) =>
-    must(call<{ ok: boolean; queued?: boolean; denied?: boolean }>(`/orca/agents/${encodeURIComponent(id)}/prompt`, {
-      method: 'POST', key, body: { text, ...(opts.force ? { force: true } : {}), ...(opts.deny ? { deny: true } : {}) },
-    })),
-  orcaLaunch: (b: OrcaLaunch, key: string) => must(call<{ agent: OrcaAgent | null }>('/orca/launch', { method: 'POST', body: b, key })),
-  /** Continue on phone: the PC carries an Orca chat tab on (a fork of its Claude session) in an Orca terminal, which
-   *  takes replies. Takes up to ~30 s while Claude starts there. */
-  orcaContinue: (id: string, key: string) =>
-    must(call<OrcaCarry>(`/orca/agents/${encodeURIComponent(id)}/continue`, { method: 'POST', body: {}, key })),
-  /** What a terminal agent's screen shows now, as plain text: what a permission prompt asks, before he answers it. */
-  orcaScreen: (id: string) => must(call<{ text: string; state: string }>(`/orca/agents/${encodeURIComponent(id)}/screen`)),
-  orcaControl: (id: string, what: OrcaControl) =>
-    must(call<{ ok: boolean }>(`/orca/agents/${encodeURIComponent(id)}/${what}`, { method: 'POST', body: {} })),
+  /** T3 Code's threads on the PC (read-only). null = unchanged since the last call (304). */
+  t3: () => call<T3State>('/t3/threads', { etag: true }),
 
-  /** Saves its chat on the PC, then closes it (a job leaves the board, an Orca tab closes). 409 while it works, unless force. */
-  resolve: (b: { kind: 'job' | 'orca'; id: string; force?: boolean }, key: string) =>
+  /** Saves its chat on the PC, then the job leaves the board. 409 while it works, unless force. */
+  resolve: (b: { kind: 'job'; id: string; force?: boolean }, key: string) =>
     must(call<ResolveResult>('/work/resolve', { method: 'POST', body: b, key })),
   resolvedRead: (id: string) => must(call<ResolvedRead>(`/work/resolved/${encodeURIComponent(id)}`)),
-  /** A new job (in Orca or the app) whose first message hands the agent the saved chat through the continue-resolved skill. */
+  /** A new job whose first message hands the agent the saved chat through the continue-resolved skill. */
   continueResolved: (id: string, b: ContinueResolved, key: string) =>
-    must(call<{ item: ResolvedItem; job: JobFull | null; agent: OrcaAgent | null; where: 'orca' | 'app' }>(`/work/resolved/${encodeURIComponent(id)}/continue`, { method: 'POST', body: b, key })),
+    must(call<{ item: ResolvedItem; job: JobFull | null; where: 'app' }>(`/work/resolved/${encodeURIComponent(id)}/continue`, { method: 'POST', body: b, key })),
 };

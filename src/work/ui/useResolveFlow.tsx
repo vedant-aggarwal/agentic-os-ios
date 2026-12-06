@@ -15,14 +15,14 @@ import { useShellInsets } from './Shell';
 // Holding a resolved row opens its menu; "Continue working on this" opens the job sheet with the chat handed over.
 // A page spreads the two handlers into its ListHandlers and puts the overlay in its Shell.
 
-type Ask = { kind: 'job' | 'orca'; id: string; hint: ResolveHint; busy: boolean };
+type Ask = { kind: 'job'; id: string; hint: ResolveHint; busy: boolean };
 
 export function useResolveFlow() {
   const pad = useShellInsets(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<ResolvedMenuAt | null>(null);
 
-  const onResolve = useCallback((kind: 'job' | 'orca', id: string, hint: ResolveHint, working: boolean) => {
+  const onResolve = useCallback((kind: 'job', id: string, hint: ResolveHint, working: boolean) => {
     if (working) { setAsk({ kind, id, hint, busy: false }); return; }
     work.resolve(kind, id, hint).then((r) => { if (r === 'working') setAsk({ kind, id, hint, busy: false }); });
   }, []);
@@ -49,9 +49,7 @@ export function useResolveFlow() {
       } : null} />
   ) : ask ? (
     <Confirm title="It’s still working. Resolve it?"
-      body={ask.kind === 'orca'
-        ? 'Resolving stops it and closes its tab in Orca. Its chat is saved first, so you can carry it on later.'
-        : 'Resolving stops it. Its chat is saved first, so you can carry it on later.'}
+      body="Resolving stops it. Its chat is saved first, so you can carry it on later."
       action="Resolve anyway" danger working={ask.busy ? 'Saving its chat…' : undefined}
       onCancel={() => setAsk(null)} onConfirm={() => { void confirm(); }} />
   ) : null;

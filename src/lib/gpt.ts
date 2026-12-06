@@ -131,20 +131,11 @@ let recovering = false;
 type MicOwner = { me: object; busy: () => boolean; close: () => void };
 let openMic: MicOwner | null = null;
 
-// Opening or closing the mic switches iOS's audio session, and that moves the output volume, which the volume-button
-// watcher (lib/wispr.ts) reads as a button press: a phantom press rang Nora and started the PC's dictation when a
-// take started. Every switch is stamped here so the watcher can drop presses that are really the mic switching.
-// Stopping is stamped from its first moment (before the file closes), since the take is no longer busy by then: a
-// phantom up while the capture panel's Save stopped its take started the PC's Wispr dictation.
-let micSwitchAt = 0;
-const micSwitched = () => { micSwitchAt = Date.now(); };
-/** True while some recorder holds the mic, or within `ms` of the audio session switching for the mic. */
-export function micMoving(ms = 2500) { return Date.now() - micSwitchAt < ms || !!openMic?.busy(); }
 /** The audio session back to playing only. Not while a call is starting or on: the call sets the session up itself,
  *  and switching it here would fight the call for the mic. */
 function unsetMode() {
   if (callHoldsMic()) return;
-  audio?.setAudioModeAsync({ allowsRecording: false }).catch(() => {}).finally(micSwitched);
+  audio?.setAudioModeAsync({ allowsRecording: false }).catch(() => {});
 }
 async function recover(skip?: string) {
   if (!gptAvailable || recovering) return;
@@ -211,10 +202,8 @@ export function useGptRecorder() {
     if (!streaming.current) {
       const perm = await audio.requestRecordingPermissionsAsync();
       if (!perm.granted) throw new Error('Allow the microphone for Agentic OS in Settings.');
-      micSwitched();
       await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, allowsBackgroundRecording: true, shouldPlayInBackground: true });
       await stream.start();
-      micSwitched();
       streaming.current = true;
       openMic = { me, busy: () => !!cur.current, close: () => closeRef.current() };
     }
@@ -244,7 +233,6 @@ export function useGptRecorder() {
     streaming.current = false;
     if (openMic?.me === me) openMic = null;
     try { stream?.stop(); } catch {}
-    micSwitched();
     unsetMode();
     onCold.current?.();
   }, [stream, me]);
@@ -254,15 +242,12 @@ export function useGptRecorder() {
    *  during a call: the call needs the mic). */
   const stop = useCallback(async () => {
     if (timer.current) { clearInterval(timer.current); timer.current = null; }
-    micSwitched(); // closing the file can move the session too: stamp before the first await, not only after
     try { await stream?.stopFileRecordingAsync(); } catch {}
-    micSwitched();
     const keep = callHoldsMic() ? 0 : warmFor.current;
     if (keep > 0) { if (cool.current) clearTimeout(cool.current); cool.current = setTimeout(close, keep); return; }
     streaming.current = false;
     if (openMic?.me === me) openMic = null;
     try { stream?.stop(); } catch {}
-    micSwitched();
     unsetMode();
   }, [stream, close, me]);
 

@@ -1,8 +1,10 @@
 import { Geist_400Regular, Geist_500Medium, Geist_600SemiBold, useFonts } from '@expo-google-fonts/geist';
 import { Stack } from 'expo-router';
+import { FontDisplay } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { type ComponentType, lazy, Suspense, useEffect } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { FileViewer } from '@/components/FileViewer';
 import { SealHost } from '@/components/Sealed';
@@ -20,15 +22,30 @@ import { C } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+const WEB = Platform.OS === 'web';
+
 // The Projects hub's sheets (idea, task, job, project, push to talk) sit over every screen. Required only on a build
-// that has the native pieces they draw with; an older build shows OutOfDate from index.tsx instead.
-const WorkSheets = missingNative().length
-  ? null
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  : (require('@/work/sheets/WorkSheets') as typeof import('@/work/sheets/WorkSheets')).WorkSheets;
+// that has the native pieces they draw with; an older build shows OutOfDate from index.tsx instead. The web loads
+// them as their own file after the first screen draws (none is open at start); the phone keeps them in its bundle.
+const WorkSheets: ComponentType | null = WEB
+  ? lazy(() => import('@/work/sheets/WorkSheets').then((m) => ({ default: m.WorkSheets })))
+  : missingNative().length
+    ? null
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    : (require('@/work/sheets/WorkSheets') as typeof import('@/work/sheets/WorkSheets')).WorkSheets;
+
+// The phone holds the splash until Geist is loaded from the app itself. The web draws at once in the system font
+// (theme.ts F falls back to it) and swaps Geist in when its files arrive, instead of a blank page until then.
+const FONTS = WEB
+  ? {
+    Geist_400Regular: { uri: Geist_400Regular, display: FontDisplay.SWAP },
+    Geist_500Medium: { uri: Geist_500Medium, display: FontDisplay.SWAP },
+    Geist_600SemiBold: { uri: Geist_600SemiBold, display: FontDisplay.SWAP },
+  }
+  : { Geist_400Regular, Geist_500Medium, Geist_600SemiBold };
 
 export default function RootLayout() {
-  const [loaded, error] = useFonts({ Geist_400Regular, Geist_500Medium, Geist_600SemiBold });
+  const [loaded, error] = useFonts(FONTS);
   useEffect(() => { if (loaded || error) SplashScreen.hideAsync().catch(() => {}); }, [loaded, error]);
   // Notification taps, Nora's calls on the system call screen, alarms' Open button and the home screen widgets.
   // Each is a no-op on the web and on a build without its native module. The outbox sends writes kept on the phone.
@@ -38,14 +55,14 @@ export default function RootLayout() {
     const stops = [startPush(), startCalls(), startAlarms(), startWidgets(), startOutbox(), startLine(), startScreenTime()];
     return () => stops.forEach((stop) => stop());
   }, []);
-  if (!loaded && !error) return null;
+  if (!loaded && !error && !WEB) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.scene }}>
       <StatusBar style="light" />
       <DeskFrame>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.scene } }} />
       </DeskFrame>
-      {WorkSheets ? <WorkSheets /> : null}
+      {WorkSheets ? <Suspense fallback={null}><WorkSheets /></Suspense> : null}
       <FileViewer />
       {/* sealed body and face photos: the look right after one is taken, and after Face ID */}
       <SealHost />

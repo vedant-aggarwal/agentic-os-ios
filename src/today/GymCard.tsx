@@ -1,9 +1,10 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { dayAhead, liftTarget, streakWords, trainedWords, type BodyToday, type Lift } from '@/lib/body';
 import { ASPECT_COLOR, C, F } from '@/theme';
+import { type MotionBox, useMotion } from '@/today2/motion';
 import { Lifter, moveOf } from './Lifter';
 
 const BODY = ASPECT_COLOR.body;
@@ -16,19 +17,25 @@ const minutesFor = (items: Lift[]) => Math.max(10, Math.round((items.reduce((n, 
  * Today's training, as Body shows it (the same read, so the state, sets, week and next session agree): a session in
  * progress, today's plan with the figure acting out each exercise in turn (tap it for the next), what he did today,
  * or a rest day with the next session. The words open Body's Train.
+ *
+ * The figure moves only while he is at the gym: a session in progress, or `inGym` (the plan's or the calendar's gym
+ * block is on now). Otherwise it stands still at the top of the rep, and it also holds still while it is off screen,
+ * Today isn't in front or the app is in the background (today2/motion.ts). A tap on it still shows the next exercise.
  */
-export function GymCard({ body, onOpen }: { body: BodyToday; onOpen: () => void }) {
+export function GymCard({ body, onOpen, inGym = false }: { body: BodyToday; onOpen: () => void; inGym?: boolean }) {
   const { state, live, next, upcoming, trained, week } = body;
   // the moves the figure acts out: the session in progress, or today's waiting plan
   const items = state === 'live' ? live?.items ?? (next && live && next.id === live.id ? next.items : [])
     : state === 'planned' ? next?.items ?? [] : [];
   const [i, setI] = useState(0);
   const n = items.length;
+  const fig = useRef<MotionBox>(null);
+  const moving = useMotion(fig) && (state === 'live' || inGym);
   useEffect(() => {
-    if (n < 2) return;
+    if (n < 2 || !moving) return;
     const id = setInterval(() => setI((x) => (x + 1) % n), EVERY);
     return () => clearInterval(id);
-  }, [n]);
+  }, [n, moving]);
   const at = n ? i % n : 0;
   const lift = items[at];
 
@@ -54,16 +61,16 @@ export function GymCard({ body, onOpen }: { body: BodyToday; onOpen: () => void 
       <Pressable accessibilityRole="button" accessibilityLabel={`${words}. ${card.action}`} onPress={onOpen}
         style={({ pressed }) => [s.text, pressed && { opacity: 0.7 }]}>
         <Text style={s.label}>{card.label}</Text>
-        <Text style={s.title} numberOfLines={1}>{card.title}</Text>
-        {card.sub ? <Text style={s.sub} numberOfLines={2}>{card.sub}</Text> : null}
+        <Text style={s.title}>{card.title}</Text>
+        {card.sub ? <Text style={s.sub}>{card.sub}</Text> : null}
         {weekLine ? <Text style={s.week}>{weekLine}</Text> : null}
         {lift ? (
           <Animated.View key={at} entering={FadeIn.duration(260)} exiting={FadeOut.duration(160)} style={s.now}>
-            <Text style={s.lift} numberOfLines={2}>{lift.name}</Text>
+            <Text style={s.lift}>{lift.name}</Text>
             <Text style={s.target}>{liftTarget(lift)}</Text>
           </Animated.View>
         ) : (state === 'done' || state === 'rest') && after ? (
-          <View style={s.now}><Text style={s.next} numberOfLines={2}>{after}</Text></View>
+          <View style={s.now}><Text style={s.next}>{after}</Text></View>
         ) : <View style={s.now} />}
         {n > 1 ? (
           <View style={s.dots}>
@@ -75,10 +82,10 @@ export function GymCard({ body, onOpen }: { body: BodyToday; onOpen: () => void 
         </View>
       </Pressable>
       {/* tap the figure for the next exercise */}
-      <Pressable accessibilityRole="button" accessibilityLabel="Next exercise" disabled={n < 2} style={s.fig}
+      <Pressable ref={fig} accessibilityRole="button" accessibilityLabel="Next exercise" disabled={n < 2} style={s.fig}
         onPress={() => { if (Platform.OS !== 'web') Haptics.selectionAsync(); setI((x) => (x + 1) % Math.max(1, n)); }}>
         <Animated.View key={lift?.ex ?? 'rest'} entering={FadeIn.duration(300)} exiting={FadeOut.duration(180)} style={StyleSheet.absoluteFill}>
-          <Lifter move={lift ? moveOf(lift.ex, lift.name) : 'curl'} size={156} color={BODY} playing={!!lift} />
+          <Lifter move={lift ? moveOf(lift.ex, lift.name) : 'curl'} size={156} color={BODY} playing={!!lift && moving} />
         </Animated.View>
       </Pressable>
     </View>

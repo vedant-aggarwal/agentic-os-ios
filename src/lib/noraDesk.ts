@@ -1,23 +1,12 @@
 import { api } from './api';
 import { DEMO } from './demo';
-import { nora } from './nora';
 
 // Nora's desk on the PC (server modules/noraview.ts, under /api/v1/mod/noraview):
-//   GET  /cards                 her open cards; idea cards are her offers, each with its own buttons
-//   POST /cards { id, action }  -> { text }: the button line for her chat. The PC sends nothing itself; the app posts
-//                                  the text to her chat, then POST /cards/answered so the card shows his answer
 //   GET  /today                 what she did today, as plain lines
 //   GET  /jobs, POST /jobs { id, op: pause|resume|run }        her scheduled jobs (Hermes cron)
 //   GET  /memory, POST /memory { op: edit|forget, file, index, text? }   what she remembers (MEMORY.md, USER.md)
 //   GET  /feedback, POST /feedback { type, op: mute|unmute|boost|ease, until? }   how often each kind of nudge comes
 
-export type CardButton = { id: string; label: string };
-export type DeskCard = {
-  id: string; kind: string; type?: string; state?: string; title: string; body: string; at: string;
-  buttons?: CardButton[]; actions?: string[];
-  answered?: { button: string; label: string; at: string } | null;
-  noticed?: string; offer?: string;
-};
 export type DayLine = { at: string; time: string; kind: 'call' | 'message' | 'offer' | 'job' | string; text: string };
 export type DeskJob = {
   id: string; name: string | null; schedule: string | null; nextRun: string | null; lastRun: string | null;
@@ -30,30 +19,11 @@ export type Feedback = { types: Record<string, NudgeRow> };
 const P = '/mod/noraview';
 const post = <T>(path: string, body: unknown) => api<T>(P + path, { method: 'POST', body });
 
-/** The cards that are offers: her idea cards and any kind the app doesn't know yet (call notes and file drafts aren't). */
-export const isOffer = (c: DeskCard) => c.kind !== 'call' && c.kind !== 'draft' && c.kind !== 'brief';
-/** A card's buttons: its own, or the older action list. */
-export function buttonsOf(c: DeskCard): CardButton[] {
-  if (c.buttons?.length) return c.buttons;
-  const names: Record<string, string> = { approve: 'Do it', send: 'More like this', reject: 'Not this', snooze: 'Later' };
-  return (c.actions ?? []).filter((a) => names[a]).map((a) => ({ id: a, label: names[a] }));
-}
-
 export const desk = {
-  cards: () => (DEMO ? demo.cards() : api<{ cards: DeskCard[] }>(`${P}/cards`)),
   today: () => (DEMO ? demo.today() : api<{ day: string; lines: DayLine[] }>(`${P}/today`)),
   jobs: () => (DEMO ? demo.jobs() : api<{ jobs: DeskJob[] }>(`${P}/jobs`)),
   memory: () => (DEMO ? demo.memory() : api<{ entries: MemoryEntry[] }>(`${P}/memory`)),
   feedback: () => (DEMO ? demo.feedback() : api<Feedback>(`${P}/feedback`)),
-  /** A tap on a card's button: the PC words it as her button line, the app posts that to her chat, then the card is
-   *  marked answered. Throws when the line didn't reach her. */
-  async tap(card: DeskCard, button: CardButton) {
-    if (DEMO) { await wait(500); return; }
-    const r = await post<{ text: string }>('/cards', { id: card.id, action: button.id });
-    if (!r?.text) throw new Error('Nora didn’t get that.');
-    await nora.send(r.text);
-    await post('/cards/answered', { id: card.id, action: button.id }).catch(() => {}); // she has it; the mark is cosmetic
-  },
   job: (id: string, op: 'pause' | 'resume' | 'run') => (DEMO ? wait(400) : post(`/jobs`, { id, op })),
   editMemory: (e: MemoryEntry, text: string) => (DEMO ? wait(400) : post('/memory', { op: 'edit', file: e.file, index: e.index, text })),
   forget: (e: MemoryEntry) => (DEMO ? wait(400) : post('/memory', { op: 'forget', file: e.file, index: e.index })),
@@ -73,15 +43,6 @@ const NUDGE_NAME: Record<string, string> = {
 export function nudgeName(type: string) {
   return NUDGE_NAME[type] ?? (type.charAt(0).toUpperCase() + type.slice(1)).replace(/-/g, ' ');
 }
-const CARD_TYPE: Record<string, string> = {
-  goal: 'Your goals', deadline: 'Deadline', mail: 'Email', calendar: 'Calendar', overnight: 'Overnight research',
-  'missed-slot': 'Missed slot', slot: 'Missed slot', offer: 'Offer', daily: 'Today’s offer',
-};
-export function cardTypeName(c: DeskCard) {
-  const t = c.type ?? c.kind;
-  return CARD_TYPE[t] ?? (t ? (t.charAt(0).toUpperCase() + t.slice(1)).replace(/-/g, ' ') : 'Offer');
-}
-
 // ── sample data for ?demo (no PC) ────────────────────────────────────────────────────────────────────────────────
 const at = (h: number, m = 0) => {
   const d = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -96,21 +57,6 @@ let demoFeedback: Feedback = {
   },
 };
 const demo = {
-  async cards(): Promise<{ cards: DeskCard[] }> {
-    await wait(350);
-    const IDEA = [{ id: 'approve', label: 'Do it' }, { id: 'send', label: 'More like this' }, { id: 'reject', label: 'Not this' }];
-    return { cards: [
-      { id: 'idea:missed-slot:s1', kind: 'idea', type: 'missed-slot', state: 'offered', title: 'Your 10:00 writing slot went by',
-        body: 'Move it to 16:00, after lunch? Nothing moves until you say so.', at: at(10, 5),
-        buttons: [{ id: 'do:s1', label: 'Move it' }, { id: 'later:s1', label: 'Tomorrow' }, { id: 'not:missed-slot', label: 'Leave it' }] },
-      { id: 'idea:goal:g1', kind: 'idea', type: 'goal', state: 'offered', title: 'I can list the one stuck step and wait.',
-        noticed: 'Read 12 books this year: stuck since October; only you can pick the next one.', offer: 'I can list the one stuck step and wait.',
-        body: 'Read 12 books this year: stuck since October. Nothing happens until you say yes.', at: at(7, 30), buttons: IDEA },
-      { id: 'idea:deadline:d1', kind: 'idea', type: 'deadline', state: 'offered', title: 'I can draft the form answers for you to check.',
-        noticed: 'The scholarship form closes on Friday.', offer: 'I can draft the form answers for you to check.',
-        body: '', at: at(9, 0), buttons: IDEA, answered: { button: 'approve', label: 'Do it', at: at(9, 20) } },
-    ] satisfies DeskCard[] };
-  },
   async today(): Promise<{ day: string; lines: DayLine[] }> {
     await wait(300);
     return { day: '', lines: [

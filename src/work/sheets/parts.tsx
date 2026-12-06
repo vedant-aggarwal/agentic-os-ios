@@ -52,7 +52,7 @@ export function ProjectPicker({ slug, onPick, allowInbox = true }: { slug: strin
 
 // ---- dictate and append ----
 /** The round mic: tap to talk, tap again to add the words. Red while it records. */
-export function MicButton({ d, size = 40 }: { d: Dictation; size?: number }) {
+export function MicButton({ d, size = 44 }: { d: Dictation; size?: number }) {
   const on = d.state === 'recording';
   const busy = d.state === 'finishing';
   return (
@@ -167,7 +167,7 @@ export function FolderEditor({ folders, onChange }: { folders: Folder[]; onChang
                     accessibilityLabel={`Label for ${shortPath(f.path)}`} style={s.folderLabel} maxLength={24} />
                   {i === 0 ? <Text style={s.startTag}>Jobs start here</Text> : null}
                 </View>
-                <Text style={s.folderPath} numberOfLines={1} ellipsizeMode="middle">{shortPath(f.path)}</Text>
+                <Text style={s.folderPath}>{shortPath(f.path)}</Text>
               </View>
               {i > 0 ? (
                 <Press label={`Move ${f.label || 'folder'} up`} onPress={() => move(i)} style={s.iconBtn}>
@@ -208,7 +208,7 @@ export function FolderEditor({ folders, onChange }: { folders: Folder[]; onChang
           <Press key={x.path} label={`Add ${x.name}`} onPress={() => add(x.path, x.name)} style={s.sug}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={s.sugName} numberOfLines={1}>{x.name}</Text>
-              <Text style={s.folderPath} numberOfLines={1} ellipsizeMode="middle">{shortPath(x.path)}</Text>
+              <Text style={s.folderPath}>{shortPath(x.path)}</Text>
             </View>
             <Text style={s.sugAt}>{ago(x.at)}</Text>
             <Glyph name="plus" size={14} color={C.muted} alt="+" />
@@ -246,10 +246,10 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden',
   },
   folderPath: { fontFamily: F.regular, fontSize: 14, lineHeight: 20, color: C.faint },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  addField: { flex: 1, height: 40, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 14, color: C.text },
-  addBtn: { height: 40, paddingHorizontal: 16, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
+  addField: { flex: 1, height: 44, paddingHorizontal: 12, fontFamily: F.regular, fontSize: 14, color: C.text },
+  addBtn: { height: 44, paddingHorizontal: 18, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   addText: { fontFamily: F.semibold, fontSize: 14, lineHeight: 20, color: C.text },
   sugLabel: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.muted, paddingTop: 8 },
   sugState: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },

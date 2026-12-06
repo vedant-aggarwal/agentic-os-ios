@@ -34,7 +34,7 @@ export function LiquidSectionHeader({ title, count, add, extra }: SectionHeaderP
         {extra}
       </View>
       {add ? (
-        <Press accessibilityLabel={add.label} onPress={add.onPress} haptic hitSlop={8}>
+        <Press accessibilityLabel={add.label} onPress={add.onPress} haptic>
           {(pressed) => (
             <View style={[s.add, pressed && s.addPressed]}>
               <PlusIcon size={16} color={C.textSoft} />
@@ -54,9 +54,9 @@ const POOL_H = 10;
 const POOL_FILL = wavePath(POOL_SPAN, POOL_PERIOD, 4, 1.2, POOL_H);
 const POOL_LINE = wavePath(POOL_SPAN, POOL_PERIOD, 4, 1.2);
 
-export function LiquidTile({ project: p, orcaWorking, orcaWaiting, onPress, onLongPress }: TileProps) {
-  const needs = p.counts.needs + orcaWaiting;
-  const working = p.counts.live + orcaWorking;
+export function LiquidTile({ project: p, onPress, onLongPress }: TileProps) {
+  const needs = p.counts.needs;
+  const working = p.counts.live;
   const status = needs ? { text: needs === 1 ? 'Needs you' : `${needs} need you`, color: NEEDS, flowing: false }
     : working ? { text: `${working} working`, color: LIVE, flowing: true } : null;
   const folders = p.folders.map((f) => f.label).filter(Boolean).slice(0, 3).join(' · ');
@@ -148,7 +148,7 @@ function Strip({ id, color }: { id: string; color: string }) {
 }
 
 const s = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36, paddingBottom: 8 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 44, paddingBottom: 8 },
   left: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
   capsule: {
     flexDirection: 'row', alignItems: 'center', gap: 8, height: 34, paddingLeft: 12, paddingRight: 14, borderRadius: 17,
@@ -159,7 +159,7 @@ const s = StyleSheet.create({
   title: { fontFamily: F.semibold, fontSize: 14, lineHeight: 20, letterSpacing: -0.1, color: C.textSoft },
   count: { fontFamily: F.medium, fontSize: 13, lineHeight: 18, color: C.faint, fontVariant: ['tabular-nums'] },
   add: {
-    width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
+    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)',
   },
   addPressed: { backgroundColor: 'rgba(255,255,255,0.15)' },

@@ -33,13 +33,13 @@ export function ProjectTabs({ tab, counts, onChange }: { tab: ProjectTab; counts
 }
 
 export type TileProps = {
-  project: ProjectCard; orcaWorking: number; orcaWaiting: number;
+  project: ProjectCard;
   onPress: () => void; onLongPress: (e: GestureResponderEvent) => void;
 };
 
-function Tile({ project: p, orcaWorking, orcaWaiting, onPress, onLongPress }: TileProps) {
-  const needs = p.counts.needs + orcaWaiting;
-  const working = p.counts.live + orcaWorking;
+function Tile({ project: p, onPress, onLongPress }: TileProps) {
+  const needs = p.counts.needs;
+  const working = p.counts.live;
   const status = needs ? { text: needs === 1 ? 'Needs you' : `${needs} need you`, color: NEEDS }
     : working ? { text: `${working} working`, color: LIVE } : null;
   const folders = p.folders.map((f) => f.label).filter(Boolean).slice(0, 3).join(' · ');
@@ -100,8 +100,9 @@ export function IdeaProjectRow({ project: p, onPress, onLongPress, onStart }: {
 }
 
 const s = StyleSheet.create({
-  tabs: { flexDirection: 'row', gap: 6, padding: 3, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)' },
-  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 12, borderRadius: 11 },
+  // 44 pt tabs fill their track, so the whole pill is the touch target
+  tabs: { flexDirection: 'row', borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.06)' },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44, paddingHorizontal: 14, borderRadius: 22 },
   tabOn: { backgroundColor: 'rgba(255,255,255,0.14)' },
   tabText: { fontFamily: F.semibold, fontSize: 13, lineHeight: 18, color: C.faint },
   tabCount: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.faint, fontVariant: ['tabular-nums'] },

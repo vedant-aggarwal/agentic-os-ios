@@ -10,7 +10,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     if (m) { requestKeyboardTake(m[1]); return initial ? '/' : null; }
     const link = parseLink(path);
     if (!link || isPlainRoute(link)) return path;
-    // Job and Orca pushes ("needs you", "finished"), the Projects hub and its pages: a route.
+    // Job pushes ("needs you", "finished"), the Projects hub and its pages: a route.
     const route = routeFor(link);
     if (route) return route;
     // Everything else opens on Today (a section, Nora, Today itself; an unknown link falls back to Today) or over the

@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 // Today (Gem) tokens. One light source in the scene; colour only where it carries an aspect.
 export const C = {
   scene: '#11141C',
@@ -38,11 +40,13 @@ export const FAMILY_ASPECTS: Record<FamilyKey, AspectKey[]> = {
 
 export const FAMILY_LABEL: Record<FamilyKey, string> = { self: 'Self', work: 'Work', people: 'People' };
 
-// Geist weights as loaded in _layout.tsx
+// Geist weights as loaded in _layout.tsx. The web draws before the font files arrive (font-display: swap), so each
+// name there falls back to the system font (react-native-web expands `System`) instead of the browser's serif.
+const fam = <T extends string>(name: T) => (Platform.OS === 'web' ? (`${name}, System` as T) : name);
 export const F = {
-  regular: 'Geist_400Regular',
-  medium: 'Geist_500Medium',
-  semibold: 'Geist_600SemiBold',
+  regular: fam('Geist_400Regular'),
+  medium: fam('Geist_500Medium'),
+  semibold: fam('Geist_600SemiBold'),
 } as const;
 
 // Strong ease-out spring for state changes; no bounce unless a gesture carried momentum.

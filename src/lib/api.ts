@@ -110,6 +110,29 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return data as T;
 }
 
+/** A GET that hands back the ETag of the copy already on the phone (If-None-Match). `null`: the PC says nothing has
+ *  changed (304, no body); else the new body and its tag. Today's minute poll reads this way, so an unchanged day costs
+ *  a few bytes instead of the whole day (about 73 KB) every minute. */
+export async function apiFresh<T>(path: string, etag: string | null): Promise<{ data: T; etag: string | null } | null> {
+  let res: Response;
+  try {
+    res = await fetch(API + path, {
+      credentials: 'same-origin',
+      headers: {
+        ...(WEB ? {} : { 'X-Client': 'native' }),
+        ...(currentToken() ? { Authorization: `Bearer ${currentToken()}` } : {}),
+        ...(etag ? { 'If-None-Match': etag } : {}),
+      },
+    });
+  } catch (e) {
+    throw unreachable(e);
+  }
+  if (res.status === 304) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw refusal(res.status, data);
+  return { data: data as T, etag: res.headers.get('ETag') };
+}
+
 export async function signIn(email: string, password: string) {
   const r = await api<{ token?: string; user?: unknown }>('/auth/login', { method: 'POST', body: { email: email.trim(), password } });
   if (WEB && r.user) return setToken(COOKIE);

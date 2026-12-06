@@ -12,7 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createFog } from './fog.js';
 import { createPlants } from './plants.js';
@@ -207,11 +207,55 @@ const LIGHT_UNIFORMS = {
 }
 
 // ── stone ───────────────────────────────────────────────────────────────────────────────────────────────────
+// The unit icosphere of IcosahedronGeometry(1, detail) after mergeVertices, built straight into an indexed mesh:
+// the same faces in the same order and the same float32 positions (checked bit for bit against three's), in about a
+// tenth of the time. three's way took most of the second the cave spent building before its first frame.
+const ICO_T = (1 + Math.sqrt(5)) / 2;
+const ICO_V = [-1, ICO_T, 0, 1, ICO_T, 0, -1, -ICO_T, 0, 1, -ICO_T, 0, 0, -1, ICO_T, 0, 1, ICO_T, 0, -1, -ICO_T, 0, 1, -ICO_T, ICO_T, 0, -1, ICO_T, 0, 1, -ICO_T, 0, -1, -ICO_T, 0, 1];
+const ICO_I = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1];
+function icosphere(detail) {
+  const cols = detail + 1, f32 = new Float32Array(3), seen = new Map(), pos = [], index = [];
+  const push = (x, y, z) => {
+    const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    f32[0] = x * s; f32[1] = y * s; f32[2] = z * s;
+    const key = ((Math.trunc(f32[0] * 1e4 + 0.5) + 10001) * 20003 + Math.trunc(f32[1] * 1e4 + 0.5) + 10001) * 20003 + Math.trunc(f32[2] * 1e4 + 0.5) + 10001;
+    let k = seen.get(key);
+    if (k === undefined) { k = pos.length / 3; seen.set(key, k); pos.push(f32[0], f32[1], f32[2]); }
+    index.push(k);
+  };
+  const grid = new Float64Array((cols + 1) * (cols + 1) * 3);
+  const at = (i, j) => (i * (cols + 1) + j) * 3;
+  for (let f = 0; f < ICO_I.length; f += 3) {
+    const a = ICO_I[f] * 3, b = ICO_I[f + 1] * 3, c = ICO_I[f + 2] * 3;
+    for (let i = 0; i <= cols; i++) {
+      const t = i / cols, rows = cols - i;
+      const ajx = ICO_V[a] + (ICO_V[c] - ICO_V[a]) * t, ajy = ICO_V[a + 1] + (ICO_V[c + 1] - ICO_V[a + 1]) * t, ajz = ICO_V[a + 2] + (ICO_V[c + 2] - ICO_V[a + 2]) * t;
+      const bjx = ICO_V[b] + (ICO_V[c] - ICO_V[b]) * t, bjy = ICO_V[b + 1] + (ICO_V[c + 1] - ICO_V[b + 1]) * t, bjz = ICO_V[b + 2] + (ICO_V[c + 2] - ICO_V[b + 2]) * t;
+      for (let j = 0; j <= rows; j++) {
+        const o = at(i, j);
+        if (j === 0 && i === cols) { grid[o] = ajx; grid[o + 1] = ajy; grid[o + 2] = ajz; } else {
+          const u = j / rows;
+          grid[o] = ajx + (bjx - ajx) * u; grid[o + 1] = ajy + (bjy - ajy) * u; grid[o + 2] = ajz + (bjz - ajz) * u;
+        }
+      }
+    }
+    const P = (i, j) => { const o = at(i, j); push(grid[o], grid[o + 1], grid[o + 2]); };
+    for (let i = 0; i < cols; i++) {
+      for (let j = 0; j < 2 * (cols - i) - 1; j++) {
+        const k = Math.floor(j / 2);
+        if (j % 2 === 0) { P(i, k + 1); P(i + 1, k); P(i, k); } else { P(i, k + 1); P(i + 1, k + 1); P(i + 1, k); }
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(index);
+  return g;
+}
+
 // Noise-displaced, then cut by a few planes so it breaks into flat fractured faces like real rock.
 function rockGeometry({ detail = 40, scale = [1, 1, 1], amp = 0.28, freq = 1.1, seed = 0, flatTop = null, sharp = 0.35, cuts = 0 }) {
-  let g = new THREE.IcosahedronGeometry(1, detail);
-  g.deleteAttribute('normal'); g.deleteAttribute('uv');
-  g = mergeVertices(g);
+  const g = icosphere(detail);
   const r = rng(Math.floor(seed * 1000) + 3);
   const planes = Array.from({ length: cuts }, () => ({
     n: new THREE.Vector3(r() * 2 - 1, r() * 1.6 - 0.5, r() * 2 - 1).normalize(),
@@ -240,15 +284,17 @@ function rockGeometry({ detail = 40, scale = [1, 1, 1], amp = 0.28, freq = 1.1, 
 function addGrowth(g, { moss = 0, algae = 0, seed = 0, lowY = -Infinity, band = 0.4, streaks = 0, near = null }) {
   const p = g.attributes.position, n = g.attributes.normal, idx = g.index.array, N = p.count;
   const P = p.array, S = new Float32Array(N * 3), cnt = new Float32Array(N), len = new Float32Array(N);
-  const edge = (fn) => {
-    for (let t = 0; t < idx.length; t += 3) {
-      for (let e = 0; e < 3; e++) { const a = idx[t + e], b = idx[t + ((e + 1) % 3)]; fn(a, b); fn(b, a); }
-    }
-  };
-  edge((i, j) => {
+  // every triangle edge, both ways round, in triangle order (an inner edge so counts twice, as it always has); kept as
+  // flat arrays and walked in plain loops, which is much quicker than a callback per edge
+  const E = idx.length * 2, EI = new Uint32Array(E), EJ = new Uint32Array(E);
+  for (let t = 0, q = 0; t < idx.length; t += 3) {
+    for (let e = 0; e < 3; e++) { const a = idx[t + e], b = idx[t + ((e + 1) % 3)]; EI[q] = a; EJ[q++] = b; EI[q] = b; EJ[q++] = a; }
+  }
+  for (let q = 0; q < E; q++) {
+    const i = EI[q], j = EJ[q];
     S[i * 3] += P[j * 3]; S[i * 3 + 1] += P[j * 3 + 1]; S[i * 3 + 2] += P[j * 3 + 2]; cnt[i]++;
     len[i] += Math.hypot(P[j * 3] - P[i * 3], P[j * 3 + 1] - P[i * 3 + 1], P[j * 3 + 2] - P[i * 3 + 2]);
-  });
+  }
   let cav = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     const c = cnt[i] || 1, Lx = S[i * 3] / c - P[i * 3], Ly = S[i * 3 + 1] / c - P[i * 3 + 1], Lz = S[i * 3 + 2] / c - P[i * 3 + 2];
@@ -256,7 +302,7 @@ function addGrowth(g, { moss = 0, algae = 0, seed = 0, lowY = -Infinity, band = 
   }
   for (let pass = 0; pass < 2; pass++) {
     const acc = new Float32Array(N), k = new Float32Array(N);
-    edge((i, j) => { acc[i] += cav[j]; k[i]++; });
+    for (let q = 0; q < E; q++) { const i = EI[q]; acc[i] += cav[EJ[q]]; k[i]++; }
     const next = new Float32Array(N);
     for (let i = 0; i < N; i++) next[i] = (cav[i] + acc[i]) / (1 + k[i]);
     cav = next;
@@ -286,41 +332,58 @@ function addGrowth(g, { moss = 0, algae = 0, seed = 0, lowY = -Infinity, band = 
   return g;
 }
 
-// Photo-scanned rock (Poly Haven, CC0), streamed from their CDN and mapped from three sides since the stones
-// have no UVs. Until the scans arrive, or if they never do, a procedural stone stands in.
-const TEX_BASE = 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/';
+// Photo-scanned rock (Poly Haven, CC0), mapped from three sides since the stones have no UVs. The maps ship inside
+// the page (build.mjs packs hero-scene/assets/ into the #assets tag as data URLs), so the scene needs no network.
+// The procedural stone draws first; each rock's scans fade in over it once its three maps are decoded (scanIn).
+const ASSETS = (() => {
+  try { return JSON.parse(document.getElementById('assets')?.textContent || '{}'); } catch { return {}; }
+})();
 const texLoader = new THREE.TextureLoader();
-texLoader.setCrossOrigin('anonymous');
-const scans = {}, scanLoads = [];
+const scans = {};
 function scan(id) {
   if (scans[id]) return scans[id];
   const load = (suffix, srgb) => new Promise((res) => {
-    texLoader.load(`${TEX_BASE}${id}/${id}_${suffix}_1k.jpg`, (t) => {
+    const url = ASSETS[`${id}_${suffix}`];
+    if (!url) { res(null); return; }
+    texLoader.load(url, (t) => {
       t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.anisotropy = 4; res(t);
     }, undefined, () => res(null));
   });
-  const sc = { diff: { value: null }, nor: { value: null }, arm: { value: null }, on: { value: 0 } };
-  scanLoads.push(Promise.all([load('diff', true), load('nor_gl', false), load('arm', false)]).then(([d, n, a]) => {
-    if (d && n && a) { sc.diff.value = d; sc.nor.value = n; sc.arm.value = a; sc.on.value = 1; }
-  }));
+  // `ready` flips when the maps are in; `on` is the blend the shader draws with, eased up to 1 in scanIn()
+  const sc = { diff: { value: null }, nor: { value: null }, arm: { value: null }, on: { value: 0 }, ready: false };
+  Promise.all([load('diff', true), load('nor_gl', false), load('arm', false)]).then(([d, n, a]) => {
+    if (d && n && a) { sc.diff.value = d; sc.nor.value = n; sc.arm.value = a; sc.ready = true; }
+  });
   return (scans[id] = sc);
 }
-
-{
-  const ENV_URL = 'https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/hikers_cave_1k.hdr';
-  scanLoads.push(new Promise((res) => {
-    new HDRLoader().load(ENV_URL, (tex) => {
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      const pm = new THREE.PMREMGenerator(renderer);
-      scene.environment = pm.fromEquirectangular(tex).texture;
-      scene.environmentIntensity = ENV_GAIN;
-      scene.environmentRotation.set(0, ENV_TURN, 0);
-      tex.dispose(); pm.dispose();
-      res();
-    }, undefined, () => res());
-  }));
+function scanIn(dt) {
+  for (const id in scans) {
+    const sc = scans[id];
+    if (sc.ready && sc.on.value < 1) sc.on.value = state.reduce ? 1 : Math.min(1, sc.on.value + dt / 0.8);
+  }
 }
+
+// The cave's light for reflections, parsed at once from the packed HDR (a few KB of work), so the materials are
+// compiled with it from the first frame and never recompile when it lands.
+try {
+  const b64 = ASSETS.env;
+  if (b64) {
+    const bin = atob(b64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const hdr = new HDRLoader().parse(buf.buffer);
+    const tex = new THREE.DataTexture(hdr.data, hdr.width, hdr.height, THREE.RGBAFormat, hdr.type);
+    tex.colorSpace = THREE.LinearSRGBColorSpace;
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false; tex.flipY = true; tex.needsUpdate = true;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromEquirectangular(tex).texture;
+    scene.environmentIntensity = ENV_GAIN;
+    scene.environmentRotation.set(0, ENV_TURN, 0);
+    tex.dispose(); pm.dispose();
+  }
+} catch { /* no reflections: the lights alone still draw the cave */ }
 
 function rockMaterial({ color = '#4A4844', bump = 1.8, freq = 3.0, env = 0.2, rough = 0.9, wet = 0, id = 'dark_rock_02', scale = 0.5, tint = 1, moss = 1 } = {}) {
   const m = new THREE.MeshStandardMaterial({ color: hex(color), roughness: rough, metalness: 0, envMapIntensity: env });
@@ -356,20 +419,19 @@ function rockMaterial({ color = '#4A4844', bump = 1.8, freq = 3.0, env = 0.2, ro
         float grain = snoise(rp*34.0);
         float fiber = snoise(rp*58.0)*0.5 + 0.5;
         float clump = snoise(rp*12.0)*0.5 + 0.5;
-        float aoT = 1.0, sRough = -1.0;
-        vec3 rc;
-        if (uScan > 0.5) {
+        // the procedural stone, then the scans blended over it by uScan (0 until they load, eased to 1)
+        float aoT = 1.0, sRough = 0.0;
+        float tone0 = snoise(rp*0.7)*0.5 + 0.5;
+        vec3 rc = diffuseColor.rgb * mix(0.72, 1.2, tone0) * mix(0.6, 1.05, smoothstep(-0.5, 0.35, hh));
+        rc = mix(rc, rc*1.6 + 0.01, smoothstep(0.62, 0.95, expo)*0.7);
+        rc *= 0.9 + 0.12*grain;
+        if (uScan > 0.0) {
           vec3 alb = tri(tDiff, sp, tw).rgb;
           vec3 arm = tri(tArm, sp, tw).rgb;
           float tone = snoise(rp*0.6)*0.5 + 0.5;
-          rc = alb*uTint*mix(0.8, 1.15, tone);
-          aoT = arm.r; sRough = arm.g;
-          rc *= mix(0.55, 1.0, aoT);
-        } else {
-          float tone = snoise(rp*0.7)*0.5 + 0.5;
-          rc = diffuseColor.rgb * mix(0.72, 1.2, tone) * mix(0.6, 1.05, smoothstep(-0.5, 0.35, hh));
-          rc = mix(rc, rc*1.6 + 0.01, smoothstep(0.62, 0.95, expo)*0.7);
-          rc *= 0.9 + 0.12*grain;
+          vec3 scanC = alb*uTint*mix(0.8, 1.15, tone) * mix(0.55, 1.0, arm.r);
+          rc = mix(rc, scanC, uScan);
+          aoT = mix(1.0, arm.r, uScan); sRough = arm.g;
         }
         rc *= mix(0.4, 1.0, smoothstep(0.05, 0.5, expo));                   // dirt and shade in the crevices
         float mBreak = snoise(rp*5.0)*0.16 + snoise(rp*17.0)*0.07;
@@ -382,13 +444,13 @@ function rockMaterial({ color = '#4A4844', bump = 1.8, freq = 3.0, env = 0.2, ro
         rc = mix(rc, mossC, gMoss);
         diffuseColor.rgb = rc;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        if (sRough >= 0.0) roughnessFactor = sRough;
+        roughnessFactor = mix(roughnessFactor, sRough, uScan);
         float wetM = clamp(uWet*(snoise(rp*1.3)*0.5 + 0.5)*1.5 - 0.25, 0.0, 1.0) * (1.0 - gMoss);
         roughnessFactor = mix(roughnessFactor, 1.0, gMoss);
         roughnessFactor = mix(roughnessFactor, 0.32, max(gAlg*0.7, wetM));
         diffuseColor.rgb *= 1.0 - 0.45*wetM;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (uScan > 0.5) {
+        if (uScan > 0.0) {
           // three normal maps, whiteout-blended in object space, then into view space
           vec3 tx = texture2D(tNor, sp.zy).xyz*2.0 - 1.0;
           vec3 ty = texture2D(tNor, sp.xz).xyz*2.0 - 1.0;
@@ -397,10 +459,10 @@ function rockMaterial({ color = '#4A4844', bump = 1.8, freq = 3.0, env = 0.2, ro
           ty = vec3(ty.xy + on.xz, abs(ty.z)*on.y);
           tz = vec3(tz.xy + on.xy, abs(tz.z)*on.z);
           vec3 nObj = normalize(tx.zyx*tw.x + ty.xzy*tw.y + tz.xyz*tw.z);
-          normal = normalize(vO2V*nObj) * faceDirection;
+          normal = normalize(mix(normal, normalize(vO2V*nObj) * faceDirection, uScan));
         }
         {
-          float H = uScan > 0.5 ? 0.0 : (hh + grain*0.1)*uBump;
+          float H = (hh + grain*0.1)*uBump*(1.0 - uScan);
           H = mix(H, (fiber*0.5 + clump*0.9)*uBump*0.8, gMoss);
           vec2 dH = vec2(dFdx(H), dFdy(H));
           vec3 sp2 = -vViewPosition; vec3 sx = normalize(dFdx(sp2)); vec3 sy = normalize(dFdy(sp2));
@@ -1656,9 +1718,6 @@ frame();
 applyData();
 renderer.compile(scene, camera);
 
-let scansIn = false;
-Promise.all(scanLoads).then(() => { scansIn = true; });
-setTimeout(() => { scansIn = true; }, 6000);
 let last = performance.now(), t0 = last, reveal = 0, readySent = false, dustT = 0;
 const back = new THREE.Vector3(), wind = { side: 0, up: 0, e: 0, lift: 0 };
 // One loop only. A resume or a return to the app while a frame was still queued used to start a second loop, and
@@ -1701,7 +1760,9 @@ function tick(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = (now - t0) / 1000;
-  if (scansIn) reveal = Math.min(1, reveal + dt / (state.reduce ? 0.3 : 1.4));
+  // the scene shows from its first frame with the procedural stone; the scans fade in over it as they decode
+  reveal = Math.min(1, reveal + dt / (state.reduce ? 0.3 : 1.4));
+  scanIn(dt);
   const e = 1 - Math.pow(1 - reveal, 3);
   grade.uniforms.uFade.value = e;
   updateTurn(dt);
@@ -1747,6 +1808,6 @@ function tick(now) {
     LIGHT_UNIFORMS.uKeyCol.value.copy(SUN_COLOR).multiplyScalar(1.15 * sunK);
   }
   composer.render(dt);
-  if (!readySent && scansIn) { readySent = true; toApp({ t: 'ready' }); }
+  if (!readySent) { readySent = true; toApp({ t: 'ready' }); }
 }
 kick();

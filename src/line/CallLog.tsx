@@ -6,7 +6,7 @@ import { dayLabel, dayOf, clock as timeOf, Empty, Failed, Glyph, Segmented, Skel
 import { clock } from '@/lib/nora';
 import {
   callerOf, categoryOf, downText, line, noteNeedsYou, notSetUp, PHASE, refreshLineCounts, useLineCounts,
-  type LineCallSummary, type LineFilter,
+  type CallsPage, type LineCallSummary, type LineFilter,
 } from '@/lib/line';
 import { useElapsed } from '@/nora/parts';
 import { Chevron } from '@/today2/parts';
@@ -37,17 +37,29 @@ function useCalls(filter: LineFilter) {
   const shown = useRef(filter);
   const put = useCallback((f: LineFilter, l: List) => { cache.current.set(f, l); if (shown.current === f) setList(l); }, []);
 
+  // One request per filter at a time: opening the log fires both the filter's load and the focus refresh, and each
+  // used to fetch the same page.
+  const inflight = useRef(new Map<LineFilter, Promise<CallsPage>>());
+  const fetchPage = useCallback((f: LineFilter) => {
+    let p = inflight.current.get(f);
+    if (!p) {
+      p = line.calls(f).finally(() => { inflight.current.delete(f); });
+      inflight.current.set(f, p);
+    }
+    return p;
+  }, []);
+
   const load = useCallback(async (f: LineFilter, quiet: boolean) => {
     if (!quiet) setRefreshing(true);
     try {
-      const page = await line.calls(f);
+      const page = await fetchPage(f);
       noteNeedsYou(page.counts?.needsYou ?? 0);
       put(f, { calls: page.calls, error: null, missing: false, more: page.calls.length >= PAGE, loadingMore: false });
     } catch (e) {
       const had = cache.current.get(f) ?? FRESH;
       put(f, { ...had, error: errText(e), missing: notSetUp(e) });
     } finally { if (!quiet) setRefreshing(false); }
-  }, [put]);
+  }, [put, fetchPage]);
 
   useEffect(() => {
     shown.current = filter;
@@ -111,7 +123,7 @@ export function CallLog() {
         right={<RoundButton label="Forwarding and line status" onPress={openSetup}>
           <Glyph sf="gearshape.fill" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4L10.7 6a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.3 2.5h4l.3-2.5a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4z" size={20} color={C.text} />
         </RoundButton>} />
-      <Segmented options={FILTERS} value={filter} onChange={setFilter} />
+      <Segmented tall options={FILTERS} value={filter} onChange={setFilter} />
       {status && !status.up ? (
         <Pressable accessibilityRole="button" accessibilityHint="Opens the line's status and forwarding setup" onPress={openSetup}
           style={({ pressed }) => [st.down, pressed && { backgroundColor: SURF.pressed }]}>
@@ -154,7 +166,7 @@ export function CallLog() {
         onEndReached={() => void more()}
         ListFooterComponent={list.loadingMore ? <ActivityIndicator style={st.more} color={C.muted} />
           : calls?.length && list.error ? <Text style={[t.caption, st.note]}>{list.error}</Text> : undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void reload(); void refreshLineCounts(); }} tintColor={C.muted} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void reload(); void refreshLineCounts(true); }} tintColor={C.muted} />}
       />
     </LineScreen>
   );
@@ -209,7 +221,7 @@ function CallRow({ c, first, last }: { c: LineCallSummary; first: boolean; last:
       <CategoryMark category={c.category} />
       <View style={st.flex}>
         <View style={st.rowTop}>
-          <Text numberOfLines={1} style={[st.title, c.category === 'spam' && { color: C.muted }]}>{caller}</Text>
+          <Text numberOfLines={2} style={[st.title, c.category === 'spam' && { color: C.muted }]}>{caller}</Text>
           <Text style={[st.time, t.num]}>{timeOf(c.startedAt)}</Text>
         </View>
         {c.headline ? <Text numberOfLines={2} style={st.headline}>{c.headline}</Text> : null}
@@ -217,7 +229,7 @@ function CallRow({ c, first, last }: { c: LineCallSummary; first: boolean; last:
           {c.needsYou ? (
             <View style={st.needs}><StatusDot color={NORA} size={7} /><Text style={st.needsText}>Needs you</Text></View>
           ) : null}
-          <Text numberOfLines={1} style={[st.metaText, st.flexShrink]}>{meta}</Text>
+          <Text style={[st.metaText, st.flexShrink]}>{meta}</Text>
         </View>
       </View>
     </Pressable>

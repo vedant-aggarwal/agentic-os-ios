@@ -303,8 +303,8 @@ export const ChangesRow = memo(function ChangesRow({ row, onOpen }: { row: R<'ch
         {list.map((f, i) => (
           <Press key={f.path} haptic={false} accessibilityLabel={`${f.path}, ${f.add} added, ${f.del} removed`} onPress={() => onOpen(row.turn, files, i)} style={s.fileRow}>
             <View style={s.flex}>
-              <Text style={s.fileName} numberOfLines={1}>{base(f.path)}</Text>
-              {dir(f.path) ? <Text style={s.fileDir} numberOfLines={1} ellipsizeMode="head">{dir(f.path)}</Text> : null}
+              <Text style={s.fileName}>{base(f.path)}</Text>
+              {dir(f.path) ? <Text style={s.fileDir}>{dir(f.path)}</Text> : null}
             </View>
             <Text style={[s.count, { color: ADD }]}>+{f.add}</Text>
             <Text style={[s.count, { color: DEL }]}>−{f.del}</Text>
@@ -340,7 +340,7 @@ const s = StyleSheet.create({
   groupWho: { fontFamily: F.semibold, color: C.textSoft },
   groupNow: { fontFamily: F.regular, fontSize: 12, lineHeight: 16, color: C.muted },
   steps: { gap: 4, paddingBottom: 4 },
-  step: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 4, minHeight: 32 },
+  step: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, minHeight: 44 },
   stepIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   spinner: { transform: [{ scale: 0.7 }] },
   ring: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5, borderColor: C.faint },
@@ -357,7 +357,7 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.10)', paddingVertical: 8, paddingHorizontal: 12, gap: 8,
   },
   outText: { fontFamily: MONO, fontSize: 12, lineHeight: 18, color: C.textSoft },
-  outMore: { alignSelf: 'flex-start', minHeight: 24, justifyContent: 'center' },
+  outMore: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   outMoreText: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.muted },
 
   card: {
@@ -405,13 +405,13 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)',
   },
 
-  changesHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 },
+  changesHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   count: { fontFamily: MONO, fontSize: 12, lineHeight: 16 },
   files: { gap: 4 },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   fileName: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.text },
   fileDir: { fontFamily: F.regular, fontSize: 12, lineHeight: 16, color: C.faint },
-  moreFiles: { minHeight: 32, justifyContent: 'center' },
+  moreFiles: { minHeight: 44, justifyContent: 'center' },
   moreText: { fontFamily: F.medium, fontSize: 14, lineHeight: 20, color: C.muted },
 
   note: { fontFamily: F.medium, fontSize: 12, lineHeight: 16, color: C.faint, paddingVertical: 4 },

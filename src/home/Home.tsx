@@ -20,16 +20,20 @@ import { noraUi, useNora } from '@/nora/state';
 import { useDictate } from '@/nora/useDictate';
 import { ASPECT_COLOR, C, F, type AspectKey } from '@/theme';
 import { Chevron, Dots, NORA, NORA_TEXT, Tick } from '@/today2/parts';
+import { useFold } from '@/today2/fold';
+import { dockInset } from '@/components/Dock';
 import { openTask, type TaskFocus } from '@/work/bus';
 import { areaColor, CreateSheet } from './Create';
 import { addDays, istDay, useHomeData, type HomeData, type Tag } from './data';
+import { clock, dayOf, shortDay, weekday } from '@/aspects/kit/time';
 
 // Home (the dock's Home orb): Nora at the top with what she is on, her three tasks, then his own task list in the
 // manner of Google Tasks: add, tick, Life aspect tags, Tag Nora, and what she found under each task. Show all opens her
 // page. A tap or a hold (held without moving; held and dragged reorders) opens the task's full view (openTask), and so
 // does a card of Nora's for a task she is tagged on.
 
-const dockClear = (bottom: number) => Math.max(bottom, 12) + 12 + 64 + 40;
+// the dock floats over Home: its end pads past the bar (components/Dock; read at call time, the two files import each other)
+const dockClear = (bottom: number) => dockInset(bottom);
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'That didn’t save.');
 
 type Say = (text: string, action?: { label: string; onPress: () => void } | null) => void;
@@ -74,13 +78,22 @@ export function HomeBody({ open }: { open: boolean }) {
   );
 }
 
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** A time the server sends raw (ISO, from Hermes's schedule) as a person reads it: "Sat 6 Dec, 11:40", India time. */
+function whenLabel(at: string) {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return at;
+  const day = dayOf(ms);
+  return `${WD[weekday(day)]} ${shortDay(day)}, ${clock(ms)}`;
+}
+
 // ── presence ─────────────────────────────────────────────────────────────────────────────────────────────────────
 function presence(h: NoraHome | null, tags: Record<string, Tag>) {
   if (!h) return { line: 'Can’t reach Nora', dim: true };
   if (h.inCall) return { line: 'On a call with you', dim: false, live: true };
   const on = (h.busy ? 1 : 0) + Object.values(tags).filter((x) => x.state === 'working').length;
   const lined = Object.values(tags).filter((x) => x.state === 'queued').length + (h.upcoming?.length ?? 0);
-  if (!h.awake) return { line: h.heartbeat.next ? `Resting, next check ${h.heartbeat.next}` : 'Resting', dim: true };
+  if (!h.awake) return { line: h.heartbeat.next ? `Resting, next check ${whenLabel(h.heartbeat.next)}` : 'Resting', dim: true };
   const mood = h.mood?.label ? ` and ${h.mood.label.toLowerCase()}` : '';
   const work = on ? `, on ${on} task${on > 1 ? 's' : ''}` : lined ? `, ${lined} lined up` : '';
   return { line: `Awake${mood}${work}`, dim: false };
@@ -101,7 +114,7 @@ function Header({ h, tags, title = 'Nora', onBack }: { h: NoraHome | null; tags:
         <Text accessibilityRole="header" style={t.title2}>{title}</Text>
         <View style={st.presence}>
           {p.live ? <Dots color={NORA} /> : null}
-          <Text numberOfLines={1} style={[t.small, p.live && { color: NORA_TEXT }]}>{p.line}</Text>
+          <Text style={[t.small, p.live && { color: NORA_TEXT }]}>{p.line}</Text>
         </View>
       </View>
       {!onBack ? (
@@ -159,7 +172,7 @@ function NoraCards({ items, onOpen }: { items: NoraItem[]; onOpen: () => void })
         <Pressable key={it.id} accessibilityRole="button" accessibilityHint={it.task ? 'Opens the task and what Nora is doing with it' : 'Opens her page'}
           onPress={() => (it.task ? openTask(it.task) : onOpen())} style={({ pressed }) => [st.card, { width: w }, pressed && { backgroundColor: SURF.pressed }]}>
           <Lead it={it} />
-          <Text numberOfLines={3} style={st.cardTitle}>{it.title}</Text>
+          <Text style={st.cardTitle}>{it.title}</Text>
         </Pressable>
       ))}
     </ScrollView>
@@ -176,7 +189,9 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
   const [picking, setPicking] = useState(false);
   if (asked && asked.seq !== askSeen) { setAskSeen(asked.seq); setList(asked.list); setPicking(false); }
   const [adding, setAdding] = useState(false);
-  const [showDone, setShowDone] = useState(false);
+  // Later and Completed today fold shut with their count; open or shut is remembered (today2/fold)
+  const [showDone, toggleDone] = useFold('home-done');
+  const [showLater, toggleLater] = useFold('home-later');
   const [holding, setHolding] = useState<Set<string>>(new Set());
   const today = istDay(), tomorrow = addDays(today, 1);
   useEffect(() => noraUi.onCreate(() => setAdding(true)), []);
@@ -346,7 +361,7 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
         <View>
           <View style={st.headRow}>
             <Text accessibilityRole="header" style={t.heading}>Nora&apos;s tasks</Text>
-            <Pressable accessibilityRole="button" onPress={onNora} hitSlop={8}><Text style={st.headAct}>Show all</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={onNora} style={st.headBtn}><Text style={st.headAct}>Show all</Text></Pressable>
           </View>
           <NoraCards items={noraItems(d)} onOpen={onNora} />
         </View>
@@ -397,7 +412,15 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
               ) : null}
               {buckets.today.length ? <Bucket label="Today" note={late ? `${late} late` : null} onY={(y) => bucketY.current.set('today', y)}>{buckets.today.map((x, i) => row(x, i === 0, x.due !== today, 'today'))}</Bucket> : null}
               {buckets.tomorrow.length ? <Bucket label="Tomorrow" onY={(y) => bucketY.current.set('tomorrow', y)}>{buckets.tomorrow.map((x, i) => row(x, i === 0, false, 'tomorrow'))}</Bucket> : null}
-              {buckets.later.length ? <Bucket label="Later" onY={(y) => bucketY.current.set('later', y)}>{buckets.later.map((x, i) => row(x, i === 0, true, 'later'))}</Bucket> : null}
+              {buckets.later.length ? (
+                <View onLayout={(e) => bucketY.current.set('later', e.nativeEvent.layout.y)}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showLater }} onPress={toggleLater} style={[st.more, st.rule]}>
+                    <Text style={st.moreText}>{`Later (${buckets.later.length})`}</Text>
+                    <View style={{ transform: [{ rotate: showLater ? '-90deg' : '90deg' }] }}><Chevron /></View>
+                  </Pressable>
+                  {showLater ? buckets.later.map((x, i) => row(x, i === 0, true, 'later')) : null}
+                </View>
+              ) : null}
               {buckets.none.length ? (
                 <Bucket label="No date" onY={(y) => bucketY.current.set('none', y)}>
                   {buckets.none.map((x, i) => row(x, i === 0, false, 'none'))}
@@ -405,7 +428,7 @@ function HomePage({ d, say, hide, onNora }: { d: HomeData; say: Say; hide: () =>
               ) : null}
               {buckets.done.length ? (
                 <>
-                  <Pressable accessibilityRole="button" onPress={() => setShowDone((v) => !v)} style={[st.more, st.rule]}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: showDone }} onPress={toggleDone} style={[st.more, st.rule]}>
                     <Text style={st.moreText}>{`Completed today (${buckets.done.length})`}</Text>
                     <View style={{ transform: [{ rotate: showDone ? '-90deg' : '90deg' }] }}><Chevron /></View>
                   </Pressable>
@@ -484,7 +507,7 @@ function TaskRow({ x, first, d, showDue, areaName, color, fresh, onTick, onOpen,
           style={[st.task, !first && st.rule]}>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, st.glow, glowStyle]} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={2} style={[st.taskTitle, done && st.doneTitle]}>{x.title}</Text>
+            <Text style={[st.taskTitle, done && st.doneTitle]}>{x.title}</Text>
             {areaName || showDue || tag ? (
               <View style={st.meta}>
                 {areaName ? <View style={st.metaItem}><View style={[st.dot6, { backgroundColor: color }]} /><Text style={st.metaText}>{areaName}</Text></View> : null}
@@ -687,8 +710,8 @@ function PageRow({ lead, title, sub, first, onPress }: { lead?: ReactNode; title
       style={({ pressed }) => [st.pageRow, !first && st.rule, pressed && !!onPress && { backgroundColor: SURF.pressed }]}>
       {lead ? <View style={st.leadCol}>{lead}</View> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={st.taskTitle} numberOfLines={2}>{title}</Text>
-        {sub ? <Text style={[st.metaText, { color: C.faint }, t.num]} numberOfLines={2}>{sub}</Text> : null}
+        <Text style={st.taskTitle}>{title}</Text>
+        {sub ? <Text style={[st.metaText, { color: C.faint }, t.num]}>{sub}</Text> : null}
       </View>
       {onPress ? <Chevron color={C.faint} /> : null}
     </Pressable>
@@ -710,11 +733,12 @@ const st = StyleSheet.create({
   presence: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 28 },
   headAct: { fontFamily: F.medium, fontSize: 15, lineHeight: 20, color: C.textSoft },
-  picker: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  picker: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
+  headBtn: { minHeight: 44, justifyContent: 'center' },
   pickChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   cardsWrap: { marginHorizontal: -16, marginTop: 10 },
   cards: { paddingHorizontal: 16, gap: 10 },
-  card: { height: 104, borderRadius: 16, padding: 12, backgroundColor: SURF.card, gap: 8 },
+  card: { minHeight: 104, borderRadius: 16, padding: 12, backgroundColor: SURF.card, gap: 8 },
   cardTitle: { fontFamily: F.medium, fontSize: 14, lineHeight: 19, color: C.text },
   emptyCard: { marginTop: 10, borderRadius: 16, padding: 14, backgroundColor: 'rgba(255,255,255,0.04)', gap: 2 },
   lead: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 16 },
@@ -735,7 +759,7 @@ const st = StyleSheet.create({
   taskTitle: { fontFamily: F.medium, fontSize: 16, lineHeight: 21, color: C.text },
   doneTitle: { color: C.faint, textDecorationLine: 'line-through' },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4, flexWrap: 'wrap' },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   metaText: { fontFamily: F.regular, fontSize: 13, lineHeight: 18, color: C.muted },
   more: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
   moreText: { fontFamily: F.medium, fontSize: 15, lineHeight: 20, color: C.muted },

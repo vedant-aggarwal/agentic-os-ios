@@ -1,3 +1,4 @@
+import { Redirect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -6,6 +7,7 @@ import { Backdrop } from '@/components/Backdrop';
 import { Glass } from '@/components/Glass';
 import { Work } from '@/components/Icons';
 import { Sym } from '@/components/Sym';
+import { DEV_LABS } from '@/lib/flags';
 import { C, F } from '@/theme';
 import { type MicEvent, useMicEvents, useSheetRequest } from '@/work/bus';
 import { dockWorkOrb } from '@/work/ProjectFan';
@@ -13,10 +15,15 @@ import { useWorkOrb } from '@/work/useWorkOrb';
 
 // Dev page for the projects fan: a stand-in Work orb exactly where the dock draws it, driven by useWorkOrb, so the
 // fan can be tried in the web preview (`/work/fan-lab?demo`) without touching Dock.tsx. Sheets have no host here,
-// so the page prints what the fan asked for instead.
+// so the page prints what the fan asked for instead. A release build sends the path to the hub (src/lib/flags.ts).
 const ORB = 64;
 
-export default function FanLab() {
+export default function FanLabRoute() {
+  if (!DEV_LABS) return <Redirect href="/work" />;
+  return <FanLab />;
+}
+
+function FanLab() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [last, setLast] = useState('Nothing yet');

@@ -1,10 +1,12 @@
 import ActivityKit
 import Foundation
+import UIKit
 
 // Nora's day plan in the Dynamic Island and on the Lock Screen (Layer 3 part 2). The PC (server/day-plan.ts) starts
-// it by push when the planner's morning re-fit runs, updates it on every block change or tick, and ends it at the
-// wind-down. This side only hands the PC the push tokens and, with the app open, starts the activity itself when
-// the PC says it should be on and none is (a phone whose push-to-start token never reached the PC).
+// it by push from his wake, updates it on every block change or tick, and ends it at the wind-down. This side hands
+// the PC the push tokens and, each time the app comes to the front, asks the PC what to show: it starts the activity
+// itself when none is running, or brings the running one up to date (and ends any extra copies). His "Show plan on
+// Lock Screen" switch (AccountSheet) is kept here too: off ends it and nothing starts until it's on again.
 
 /// Same name and fields as TodayPlanAttributes in targets/controls/TodayLive.swift and the PC's TodayState
 /// (server/day-plan.ts): ActivityKit matches them by name, so keep all three in step.
@@ -30,8 +32,9 @@ struct TodayPlanAttributes: ActivityAttributes {
 }
 
 /// The day activity's tokens to the PC (POST /devices): push-to-start (kind todaystart, iOS 17.2+) and the running
-/// activity's update token (kind today). A swipe-away posts `dismissed`, which keeps it off for the rest of the day;
-/// an end the PC pushed (wind-down, the 8-hour restart) does not. Main thread.
+/// activity's update token (kind today). A swipe-away posts `dismissed`, which stops the PC's push starts for the rest
+/// of the day (opening the app brings it back); an end the PC pushed (wind-down, the 8-hour restart) does not. Main
+/// thread.
 final class TodayActivities {
   static let shared = TodayActivities()
 
@@ -46,6 +49,10 @@ final class TodayActivities {
   func start() {
     guard !started else { return }
     started = true
+    // on every return to the front, without waiting for JS (which may still be loading)
+    NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      TodayActivities.shared.refresh()
+    }
     if #available(iOS 17.2, *) {
       Task { @MainActor in
         for await data in Activity<TodayPlanAttributes>.pushToStartTokenUpdates {
@@ -70,37 +77,88 @@ final class TodayActivities {
       if let t = startToken { ServerLink.post("/devices", ["kind": "todaystart", "token": t]) }
       for t in tokens.values { ServerLink.post("/devices", ["kind": "today", "token": t]) }
     }
-    startIfDue()
+    refresh()
   }
 
+  // MARK: His switch
+
+  private static let offKey = "aos.todayLive.off"
+
+  /// "Show plan on Lock Screen". On by default.
+  var enabled: Bool { !UserDefaults.standard.bool(forKey: Self.offKey) }
+
+  /// The switch from JS (which also tells the PC, POST /plan/activity). Off ends every Today activity on the phone now.
+  func setEnabled(_ on: Bool) {
+    UserDefaults.standard.set(!on, forKey: Self.offKey)
+    if on {
+      askedAt = .distantPast
+      refresh()
+    } else {
+      endAll(except: nil)
+    }
+  }
+
+  // MARK: Start or update from the app
+
   private struct Answer: Decodable {
-    struct Live: Decodable { let active: Bool; let off: Bool? }
+    struct Live: Decodable { let active: Bool; let off: Bool?; let disabled: Bool? }
     let state: TodayPlanAttributes.ContentState?
     let live: Live
     let date: String
   }
 
-  /// With the app open: ask the PC whether the day's activity should be on; start it here if it should and isn't.
-  private func startIfDue() {
-    guard Date().timeIntervalSince(askedAt) > 90 else { return }
-    askedAt = Date()
-    guard ActivityAuthorizationInfo().areActivitiesEnabled,
-          !Activity<TodayPlanAttributes>.activities.contains(where: { $0.activityState == .active }),
+  private var running: [Activity<TodayPlanAttributes>] {
+    Activity<TodayPlanAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+  }
+
+  /// With the app at the front: ask the PC what the day's activity should show (asking also tells it he's up). None
+  /// running: start it here. One running: bring it up to date. More than one (several push starts): keep the first.
+  /// A swipe-away earlier today doesn't stop this; his switch does. Main thread.
+  func refresh() {
+    guard enabled else { endAll(except: nil); return }
+    guard Date().timeIntervalSince(askedAt) > 20, ActivityAuthorizationInfo().areActivitiesEnabled,
           let token = ServerLink.read("token"), let api = ServerLink.read("api"), let url = URL(string: api + "/plan/activity") else { return }
+    askedAt = Date()
     var req = URLRequest(url: url)
     req.timeoutInterval = 12
     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     req.setValue("native", forHTTPHeaderField: "X-Client")
     URLSession.shared.dataTask(with: req) { data, resp, _ in
       guard let data, (resp as? HTTPURLResponse)?.statusCode == 200,
-            let a = try? JSONDecoder().decode(Answer.self, from: data),
-            a.live.active, a.live.off != true, let s = a.state else { return }
-      DispatchQueue.main.async {
-        guard !Activity<TodayPlanAttributes>.activities.contains(where: { $0.activityState == .active }) else { return }
-        let content = ActivityContent(state: s, staleDate: Date(timeIntervalSince1970: s.end + 300), relevanceScore: 50)
-        _ = try? Activity.request(attributes: TodayPlanAttributes(day: a.date), content: content, pushType: .token)
-      }
+            let a = try? JSONDecoder().decode(Answer.self, from: data) else { return }
+      DispatchQueue.main.async { self.apply(a) }
     }.resume()
+  }
+
+  private func apply(_ a: Answer) {
+    guard enabled else { endAll(except: nil); return }
+    if a.live.disabled == true { endAll(except: nil); return }
+    guard a.live.active, let s = a.state else { return } // the PC ends it at the wind-down by push
+    let content = ActivityContent(state: s, staleDate: Date(timeIntervalSince1970: s.end + 300), relevanceScore: 50)
+    if let keep = running.first {
+      if running.count > 1 {
+        endAll(except: keep.id)
+        // the PC keeps one update token; an extra's may have been the last it got, and its end takes that away
+        let keepId = keep.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+          if let t = self.tokens[keepId] { ServerLink.post("/devices", ["kind": "today", "token": t]) }
+        }
+      }
+      if keep.content.state != s { Task { await keep.update(content) } }
+    } else {
+      do {
+        _ = try Activity.request(attributes: TodayPlanAttributes(day: a.date), content: content, pushType: .token)
+      } catch {
+        NSLog("[today] Live Activity didn't start: \(error)")
+      }
+    }
+  }
+
+  /// Ends every Today activity but `except`, off the lock screen at once.
+  private func endAll(except id: String?) {
+    for act in Activity<TodayPlanAttributes>.activities where act.id != id && act.activityState != .ended && act.activityState != .dismissed {
+      Task { await act.end(nil, dismissalPolicy: .immediate) }
+    }
   }
 
   private func watch(_ a: Activity<TodayPlanAttributes>) {

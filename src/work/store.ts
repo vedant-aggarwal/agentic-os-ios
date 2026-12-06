@@ -4,10 +4,10 @@ import { ApiError, loadToken, setToken } from '@/lib/api';
 import { DEMO } from '@/lib/demo';
 import { newKey, workApi } from './api';
 import { readCache, writeCache } from './cache';
-import { demoHome, demoOrca, demoProject } from './demo';
+import { demoHome, demoProject, demoT3 } from './demo';
 import { openSSE } from './sse';
 import type {
-  ContinueResolved, FeedChange, Folder, Idea, JobBrief, NewJob, OrcaLaunch, OrcaState, ProjectCard, ProjectHome, ResolvedItem, Task, WorkHome,
+  ContinueResolved, FeedChange, Folder, Idea, JobBrief, NewJob, ProjectCard, ProjectHome, ResolvedItem, T3State, Task, WorkHome,
 } from './types';
 
 // The hub's one store. Screens read it through the hooks at the bottom; nothing renders from a fetch directly.
@@ -21,14 +21,14 @@ export type ResolveHint = { title: string; project?: string | null; engine?: str
 type State = {
   home: Slot<WorkHome>;
   projects: Record<string, Slot<ProjectHome>>;
-  /** The Orca app on the PC: its agents and the Claude/Codex usage it reads. */
-  orca: Slot<OrcaState>;
+  /** T3 Code on the PC: its threads that work or wait on him (read-only). */
+  t3: Slot<T3State>;
   live: boolean; // the feed is connected
   notice: string | null;
 };
 
 let state: State = {
-  home: { data: null, load: 'loading', error: null }, projects: {}, orca: { data: null, load: 'loading', error: null }, live: false, notice: null,
+  home: { data: null, load: 'loading', error: null }, projects: {}, t3: { data: null, load: 'loading', error: null }, live: false, notice: null,
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -120,32 +120,31 @@ export function loadProject(slug: string): Promise<void> {
   return p;
 }
 
-let orcaBusy: Promise<void> | null = null;
-/** Orca's agents and usage: the cached copy first, then the PC (ETag). A failure keeps the copy. */
-export function loadOrca(): Promise<void> {
-  if (orcaBusy) return orcaBusy;
-  orcaBusy = (async () => {
-    if (DEMO) { set((s) => ({ ...s, orca: { data: s.orca.data ?? demoOrca(), load: 'ready', error: null } })); return; }
-    if (!state.orca.data) {
-      const cached = await readCache<OrcaState>('orca');
-      if (cached?.agents && !state.orca.data) set((s) => ({ ...s, orca: { data: cached, load: 'ready', error: null } }));
+let t3Busy: Promise<void> | null = null;
+/** T3 Code's threads: the cached copy first, then the PC (ETag). A failure keeps the copy. */
+export function loadT3(): Promise<void> {
+  if (t3Busy) return t3Busy;
+  t3Busy = (async () => {
+    if (DEMO) { set((s) => ({ ...s, t3: { data: s.t3.data ?? demoT3(), load: 'ready', error: null } })); return; }
+    if (!state.t3.data) {
+      const cached = await readCache<T3State>('t3');
+      if (cached?.threads && !state.t3.data) set((s) => ({ ...s, t3: { data: cached, load: 'ready', error: null } }));
     }
     if (!(await loadToken())) return;
     try {
-      const fresh = await workApi.orca();
-      if (fresh && Array.isArray(fresh.agents)) { writeCache('orca', fresh); set((s) => ({ ...s, orca: { data: fresh, load: 'ready', error: null } })); }
-      else set((s) => ({ ...s, orca: { ...s.orca, load: 'ready', error: null } }));
+      const fresh = await workApi.t3();
+      if (fresh && Array.isArray(fresh.threads)) { writeCache('t3', fresh); set((s) => ({ ...s, t3: { data: fresh, load: 'ready', error: null } })); }
+      else set((s) => ({ ...s, t3: { ...s.t3, load: 'ready', error: null } }));
     } catch (e) {
       const f = fail(e);
-      set((s) => ({ ...s, orca: { ...s.orca, load: f.load === 'signedOut' ? 'signedOut' : s.orca.data ? 'ready' : 'error', error: f.error } }));
+      set((s) => ({ ...s, t3: { ...s.t3, load: f.load === 'signedOut' ? 'signedOut' : s.t3.data ? 'ready' : 'error', error: f.error } }));
     }
-  })().finally(() => { orcaBusy = null; });
-  return orcaBusy;
+  })().finally(() => { t3Busy = null; });
+  return t3Busy;
 }
 
 // ---- live feed ----
 let feedRefs = 0, closeFeed: (() => void) | null = null, refetch: ReturnType<typeof setTimeout> | null = null;
-let orcaTimer: ReturnType<typeof setTimeout> | null = null;
 const dirty = new Set<string>();
 let lastRefetch = 0;
 
@@ -170,10 +169,6 @@ function scheduleRefetch(project: string | null, lazy = false) {
     }
   }, wait);
 }
-function scheduleOrca() {
-  if (orcaTimer) return;
-  orcaTimer = setTimeout(() => { orcaTimer = null; loadOrca(); }, 300);
-}
 
 function patchJob(j: JobBrief) {
   const upsert = (list: JobBrief[], keep: (x: JobBrief) => boolean) => {
@@ -196,7 +191,6 @@ function patchJob(j: JobBrief) {
 }
 
 function onChange(c: FeedChange) {
-  if (c.kind === 'orca') { scheduleOrca(); return; }
   if (c.kind === 'job') { patchJob(c.job); scheduleRefetch(c.project, true); return; }
   scheduleRefetch(c.project);
 }
@@ -204,7 +198,7 @@ function onChange(c: FeedChange) {
 function startFeed() {
   if (DEMO || closeFeed) return;
   closeFeed = openSSE(() => '/work/feed', {
-    onOpen: () => { set((s) => ({ ...s, live: true })); scheduleRefetch(null); scheduleOrca(); flushQueue(); },
+    onOpen: () => { set((s) => ({ ...s, live: true })); scheduleRefetch(null); flushQueue(); },
     onDown: () => set((s) => ({ ...s, live: false })),
     onEvent: (name, data) => {
       if (name !== 'change') return;
@@ -341,7 +335,7 @@ function bumpCount(slug: string | null, key: 'ideas' | 'tasks', by: number) {
 export const work = {
   loadHome,
   loadProject,
-  loadOrca,
+  loadT3,
   clearNotice: () => set((s) => ({ ...s, notice: null })),
   notify: (text: string) => set((s) => ({ ...s, notice: text })),
   /** Another surface (the task view) changed something on the PC: read home, and the project it touched, again. */
@@ -455,45 +449,11 @@ export const work = {
     return work.patchProject(slug, { status });
   },
 
-  /** Starts an agent in Orca on the PC, in the project's folder: null when it started but has no id yet, undefined on failure. */
-  async launchInOrca(b: OrcaLaunch) {
-    if (DEMO) { set((s) => ({ ...s, notice: 'Demo: Orca agents only start on the real PC.' })); return undefined; }
-    try {
-      const r = await workApi.orcaLaunch(b, newKey());
-      loadOrca();
-      return r.agent ?? null;
-    } catch (e) {
-      set((s) => ({ ...s, notice: (e as Error).message }));
-      return undefined;
-    }
-  },
-
   /**
-   * Continue on phone: the PC carries an Orca chat tab on in an Orca terminal, which takes replies. Answers that
-   * terminal agent (in the Orca list at once) and whether it was carried on before; null when it hasn't reported in
-   * yet (the notice says so); undefined on failure (the notice says why).
+   * Resolves a job: it leaves every list at once and shows under Resolved; the PC saves its chat, then moves it off the
+   * board. 'working' when the PC says it is still working (nothing changed then): ask him, then call again with force.
    */
-  async continueOrcaChat(id: string) {
-    if (DEMO) { set((s) => ({ ...s, notice: 'Demo: chats move to the phone on the real PC.' })); return undefined; }
-    try {
-      const r = await workApi.orcaContinue(id, newKey());
-      const agent = r.agent;
-      if (agent) set((s) => (s.orca.data ? { ...s, orca: { ...s.orca, data: { ...s.orca.data, agents: [agent, ...s.orca.data.agents.filter((x) => x.id !== agent.id)] } } } : s));
-      else set((s) => ({ ...s, notice: r.note ?? 'It’s starting in Orca on your PC.' }));
-      loadOrca();
-      return agent ? { agent, again: r.again } : null;
-    } catch (e) {
-      set((s) => ({ ...s, notice: (e as Error).message }));
-      return undefined;
-    }
-  },
-
-  /**
-   * Resolves a job or an Orca agent: it leaves every list at once and shows under Resolved; the PC saves its chat, then
-   * closes it (an Orca tab closes on the PC). 'working' when the PC says it is still working (nothing changed then):
-   * ask him, then call again with force.
-   */
-  async resolve(kind: 'job' | 'orca', id: string, hint: ResolveHint, force = false): Promise<'ok' | 'working' | 'failed'> {
+  async resolve(kind: 'job', id: string, hint: ResolveHint, force = false): Promise<'ok' | 'working' | 'failed'> {
     const snap = state;
     const at = nowIso();
     const temp: ResolvedItem = {
@@ -503,26 +463,23 @@ export const work = {
     set((s) => {
       const strip = (l: JobBrief[]) => l.filter((j) => j.id !== id);
       const projects = { ...s.projects };
-      if (kind === 'job') {
-        for (const [slug, slot] of Object.entries(projects)) {
-          if (slot.data) projects[slug] = { ...slot, data: { ...slot.data, live: strip(slot.data.live), jobs: strip(slot.data.jobs), needs: slot.data.needs.filter((n) => n.jobId !== id) } };
-        }
+      for (const [slug, slot] of Object.entries(projects)) {
+        if (slot.data) projects[slug] = { ...slot, data: { ...slot.data, live: strip(slot.data.live), jobs: strip(slot.data.jobs), needs: slot.data.needs.filter((n) => n.jobId !== id) } };
       }
       const home = s.home.data ? {
         ...s.home.data,
-        live: kind === 'job' ? strip(s.home.data.live) : s.home.data.live,
-        needs: kind === 'job' ? s.home.data.needs.filter((n) => n.jobId !== id) : s.home.data.needs,
+        live: strip(s.home.data.live),
+        needs: s.home.data.needs.filter((n) => n.jobId !== id),
         resolved: [temp, ...(s.home.data.resolved ?? []).filter((r) => !(r.kind === kind && r.ref === id))],
       } : s.home.data;
-      const orca = kind === 'orca' && s.orca.data ? { ...s.orca, data: { ...s.orca.data, agents: s.orca.data.agents.filter((a) => a.id !== id) } } : s.orca;
-      return { ...s, projects, orca, home: { ...s.home, data: home } };
+      return { ...s, projects, home: { ...s.home, data: home } };
     });
     if (DEMO) {
       // the preview has no PC: the row settles as if the chat were saved
       set((s) => {
         const done = { ...temp, id: `r_demo_${id}`, turns: 3, closed: true };
         const home = s.home.data ? { ...s.home.data, resolved: (s.home.data.resolved ?? []).map((r) => (r.id === temp.id ? done : r)) } : s.home.data;
-        return { ...s, home: { ...s.home, data: home }, notice: kind === 'orca' ? 'Resolved. On the real PC its tab in Orca closes too.' : 'Resolved.' };
+        return { ...s, home: { ...s.home, data: home }, notice: 'Resolved.' };
       });
       return 'ok';
     }
@@ -530,10 +487,9 @@ export const work = {
       const out = await workApi.resolve({ kind, id, ...(force ? { force: true } : {}) }, newKey());
       set((s) => {
         const home = s.home.data ? { ...s.home.data, resolved: (s.home.data.resolved ?? []).map((r) => (r.id === temp.id ? out.item : r)) } : s.home.data;
-        return { ...s, home: { ...s.home, data: home }, notice: out.note ?? (kind === 'orca' ? 'Resolved. Its tab in Orca is closed.' : 'Resolved.') };
+        return { ...s, home: { ...s.home, data: home }, notice: out.note ?? 'Resolved.' };
       });
       scheduleRefetch(out.item.project);
-      scheduleOrca();
       return 'ok';
     } catch (e) {
       state = snap; emit();
@@ -543,7 +499,7 @@ export const work = {
     }
   },
 
-  /** Carries a resolved session on in a new job; null on failure (the notice says why). Takes a few seconds in Orca. */
+  /** Carries a resolved session on in a new job; null on failure (the notice says why). */
   async continueResolved(id: string, b: ContinueResolved) {
     if (DEMO) { set((s) => ({ ...s, notice: 'Demo: the new job starts on the real PC, with the saved chat handed over.' })); return null; }
     try {
@@ -553,7 +509,6 @@ export const work = {
         return { ...s, home: { ...s.home, data: home } };
       });
       if (out.job) patchJob(out.job);
-      if (out.where === 'orca') loadOrca();
       return out;
     } catch (e) {
       set((s) => ({ ...s, notice: (e as Error).message }));
@@ -597,22 +552,20 @@ export function useFanProjects() {
   return home ? fanOrder(home.projects) : null;
 }
 
-/** The idea and tasks a job carries, from the phone's copy (the project's page, else the inbox). Missing ones are null. */
-export function includedOf(project: string | null, idea: string | null, tasks: string[]) {
-  const d = project ? state.projects[project]?.data : null;
-  const ideas = [...(d?.ideas ?? []), ...(state.home.data?.inbox.ideas ?? [])];
-  const rows = [...(d?.tasks ?? []), ...(state.home.data?.inbox.tasks ?? [])];
-  return {
-    idea: idea ? ideas.find((i) => i.id === idea) ?? null : null,
-    tasks: tasks.map((id) => rows.find((t) => t.id === id) ?? null),
-  };
-}
-
-/** Orca's agents and usage, kept fresh by the feed while a hub screen is open. */
-export function useOrca() {
-  useFeed();
-  useEffect(() => { loadOrca(); }, []);
-  return useSyncExternalStore(subscribe, () => state.orca);
+/** T3 Code polls rather than pushes: the PC renews its copy every 20 s, so the phone asks that often while Work is in
+ *  front (a 304 when nothing changed). */
+const T3_POLL_MS = 20_000;
+export function useT3() {
+  useEffect(() => {
+    loadT3();
+    let timer: ReturnType<typeof setInterval> | null = setInterval(() => { loadT3(); }, T3_POLL_MS);
+    const sub = AppState.addEventListener('change', (a) => {
+      if (a === 'active') { loadT3(); timer ??= setInterval(() => { loadT3(); }, T3_POLL_MS); }
+      else if (a === 'background' && timer) { clearInterval(timer); timer = null; }
+    });
+    return () => { sub.remove(); if (timer) clearInterval(timer); };
+  }, []);
+  return useSyncExternalStore(subscribe, () => state.t3);
 }
 
 export const useWorkLive = () => useSyncExternalStore(subscribe, () => state.live);

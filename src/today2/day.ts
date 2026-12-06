@@ -4,7 +4,7 @@ import type { FrameId, TickId } from '@/capture/moments';
 import { DEMO } from '@/lib/demo';
 import { useCollection, type Doc } from '@/lib/mod';
 import type { BodyToday } from '@/lib/body';
-import type { Area, AspectProgress, LifePayload, Task, TodayPayload } from '@/lib/today';
+import { planTasks, type Area, type AspectProgress, type LifePayload, type Task, type TodayPayload } from '@/lib/today';
 import { ASPECT_COLOR, type AspectKey } from '@/theme';
 import { today as calendarDay, myDay } from '@/aspects/kit/time';
 
@@ -120,7 +120,7 @@ export function useDay(o: { today: TodayPayload | null; life: LifePayload | null
   // ── his tasks, by the aspect their area maps to ──
   const tasks = useMemo(() => {
     const t = o.today;
-    if (!t || !o.life) return { by: new Map<AspectKey | 'none', Task[]>(), dueToday: [] as Task[] };
+    if (!t || !o.life) return { by: new Map<AspectKey | 'none', Task[]>(), plan: new Map<AspectKey | 'none', Task[]>(), dueToday: [] as Task[] };
     const aspectOf = (area: string | null): AspectKey | null => (area ? o.life!.areaAspects[area]?.[0] ?? null : null);
     const mine = t.tasks.filter((x) => !x.parent && (x.owner == null || x.owner === 'me'));
     // what he cancelled on Today today (useToday folds GET /today's `cancelled` in) stays, struck through, until the day
@@ -137,7 +137,13 @@ export function useDay(o: { today: TodayPayload | null; life: LifePayload | null
     const order = (a: Task, b: Task) => shut(a) - shut(b)
       || Number(!a.due) - Number(!b.due) || String(a.due ?? '').localeCompare(String(b.due ?? ''));
     for (const list of by.values()) list.sort(order);
-    return { by, dueToday: shown.filter((x) => x.due === t.date && x.status !== 'dropped') };
+    // what each section's ring counts: the day's plan by lib/today's one rule, as the hero and the wide layout count it
+    const plan = new Map<AspectKey | 'none', Task[]>();
+    for (const x of planTasks(t.tasks, t.date, myDay)) {
+      const k = aspectOf(x.area) ?? 'none';
+      (plan.get(k) ?? plan.set(k, []).get(k)!).push(x);
+    }
+    return { by, plan, dueToday: shown.filter((x) => x.due === t.date && x.status !== 'dropped') };
   }, [o.today, o.life, live]);
   const areaName = useMemo(() => new Map(o.areas.map((a) => [a.slug, a.name])), [o.areas]);
 
@@ -174,7 +180,7 @@ export type FlagSrc = {
 
 /** Every routine tick on Today, by the part of the plan it sits in. The section rings count these, and so do the
  *  hero's crystals, so a tick anywhere on Today fills both. A row cancelled for today is left out. Tasks are counted
- *  apart (Plan's dueOf, lib/today's reach). */
+ *  apart, by lib/today's planTasks (Plan's dueOf, lib/today's reach). */
 export function routineFlags(d: FlagSrc, hasBody: boolean) {
   const tk = d.cap.doneTicks, woke = !!d.cap.wakeAt, drink = tk.has('drink');
   const keep = (item: string, v: boolean) => (d.skipped(item) ? [] : [v]);
@@ -216,7 +222,8 @@ export function addReach(a: AspectProgress, b: AspectProgress | null): AspectPro
   return out;
 }
 
-/** done / total for a list of booleans plus the tasks due today in that place (one cancelled today counts for neither). */
+/** done / total for a list of booleans plus that place's tasks in the day's plan (`Day.tasks.plan`, lib/today's
+ *  planTasks; one cancelled today counts for neither). */
 export function count(flags: boolean[], due: Task[] = []) {
   const dueN = due.filter((x) => x.due && x.status !== 'dropped');
   return { done: flags.filter(Boolean).length + dueN.filter((x) => x.status === 'done').length, total: flags.length + dueN.length };

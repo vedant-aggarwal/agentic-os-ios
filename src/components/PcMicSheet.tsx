@@ -18,8 +18,8 @@ import { LOCK_PT, useHoldLock } from '@/lib/touch';
 import type { MicSource, Phase } from '@/lib/wispr';
 import { ASPECT_COLOR, C, F } from '@/theme';
 
-// PC mic: the phone as Wispr Flow's trigger. The screen grows out of the mic button in the top bar whenever a
-// volume press starts Wispr (or the button is tapped), shows what Wispr is doing, and shrinks back into it.
+// PC mic: the phone as Wispr Flow's trigger. The screen grows out of the mic button in the top bar when the button
+// is tapped (or Wispr is already going), shows what Wispr is doing, and shrinks back into it.
 // Under the orb, a trackpad drives the PC's mouse. Beside the orb, where Wispr hears from: the PC's mic or this
 // phone's (so he can walk away). In command mode the trackpad gives way to the PC agent's live transcript.
 const OPEN = { duration: 560, dampingRatio: 0.86, reduceMotion: ReduceMotion.System } as const;

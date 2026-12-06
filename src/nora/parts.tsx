@@ -129,7 +129,7 @@ export function Composer({ draft, setDraft, onSend, dict, placeholder, sending =
             <View key={p.key} style={[s.pic, p.error && { borderColor: C.danger }]}>
               <Image source={{ uri: p.uri }} style={s.picImg} accessibilityIgnoresInvertColors />
               {!p.id && !p.error ? <View style={s.picBusy}><ActivityIndicator size="small" color={C.text} /></View> : null}
-              <Press label="Remove picture" onPress={() => attach!.remove(p.key)} hitSlop={6} style={s.picX}>
+              <Press label="Remove picture" onPress={() => attach!.remove(p.key)} hitSlop={12} style={s.picX}>
                 <Icon name="close" size={10} color={C.text} />
               </Press>
             </View>
@@ -194,7 +194,7 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 4, minHeight: 44, borderRadius: 16,
     borderCurve: 'continuous', backgroundColor: 'rgba(30,31,35,0.96)', borderWidth: StyleSheet.hairlineWidth, borderColor: SURF.line,
   },
-  noteX: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  noteX: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   bar: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, minHeight: 52, borderRadius: 26, padding: 4 },
   barFloat: { boxShadow: '0 12px 32px rgba(0,0,0,0.4)' },
   barInset: { backgroundColor: SURF.track },

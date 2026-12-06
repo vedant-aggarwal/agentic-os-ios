@@ -1,15 +1,16 @@
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { ago, Button, R, Sheet, SURF, t } from '@/aspects/kit';
 import { lightTap } from '@/components/Glass';
-import { signOut } from '@/lib/api';
+import { api, signOut } from '@/lib/api';
 import { appIconSupported, getAppIcon, setAppIcon, type AppIconChoice } from '@/lib/appIcon';
 import { contactsAccess, contactsStatus, contactsSupported, syncContacts, type Access, type ContactsStatus } from '@/lib/contacts';
+import { lineNative } from '@/lib/lineNative';
 import { C } from '@/theme';
 
-// Account (the top bar's person button): the app icon, light, dark or following the phone, syncing contacts to the
-// PC for Nora, and signing out.
+// Account (the top bar's person button): the app icon, light, dark or following the phone, Nora's plan on the Lock
+// Screen, syncing contacts to the PC for Nora, and signing out.
 const LIGHT = require('../../assets/images/app-icon-light.png');
 const DARK = require('../../assets/images/app-icon-dark.png');
 
@@ -26,6 +27,46 @@ function Preview({ choice }: { choice: AppIconChoice }) {
     <View style={s.icon}>
       <Image source={LIGHT} style={StyleSheet.absoluteFill} contentFit="cover" />
       <View style={s.half}><Image source={DARK} style={s.halfImg} contentFit="cover" /></View>
+    </View>
+  );
+}
+
+// Nora's plan as a Live Activity (Lock Screen and Dynamic Island). The switch is kept on the phone, which ends or
+// starts the activity at once, and on the PC, which then stops or resumes starting it by push.
+function LockScreenGroup() {
+  const supported = lineNative.todayLiveSupported();
+  // only this switch changes it, so reading it once is enough
+  const [on, setOn] = useState(() => lineNative.todayLiveEnabled());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const flip = async () => {
+    if (!supported || busy) return;
+    lightTap();
+    const next = !on;
+    setOn(next); setBusy(true); setError(null);
+    lineNative.setTodayLive(next);
+    try { await api('/plan/activity', { method: 'POST', body: { off: !next } }); }
+    catch { setError(next ? "Saved on this phone. Your PC didn't get it yet, so it shows when you next open the app." : "Saved on this phone, but your PC didn't get it and may start it again. Try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <View style={s.group}>
+      <Text style={t.section}>Lock Screen</Text>
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: supported && on, disabled: !supported }}
+        accessibilityLabel="Show plan on Lock Screen" accessibilityHint="Nora's current block and what's next, in the Dynamic Island too"
+        onPress={() => void flip()} style={({ pressed }) => [s.card, pressed && supported && s.pressed, !supported && s.off]}>
+        <View style={s.cardText}>
+          <Text style={t.strong}>Show plan on Lock Screen</Text>
+          <Text style={t.small}>{"Nora's current block and what's next, in the Dynamic Island too."}</Text>
+        </View>
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Switch value={supported && on} disabled={!supported} trackColor={{ true: '#3DDC97' }} />
+        </View>
+      </Pressable>
+      {!supported ? <Text style={t.small}>{Platform.OS === 'ios' ? 'Turning it off needs the newest build from TestFlight.' : 'Set this in the app on your iPhone.'}</Text> : null}
+      {error ? <Text style={[t.small, s.error]}>{error}</Text> : null}
     </View>
   );
 }
@@ -130,6 +171,8 @@ export function AccountSheet({ open, onClose, onSignedOut }: { open: boolean; on
         {!supported ? <Text style={t.small}>Switching the icon needs the newest build from TestFlight.</Text> : null}
         {error ? <Text style={[t.small, s.error]}>{error}</Text> : null}
       </View>
+
+      <LockScreenGroup />
 
       <ContactsGroup open={open} />
 

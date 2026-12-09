@@ -202,7 +202,11 @@ def entitlements():
 
 def ensure_capability(bundle_pk, ident, capability):
     """Enable a capability on a bundle ID (no-op when already on). Returns False when the API refuses."""
-    have = call("GET", f"/bundleIds/{bundle_pk}/bundleIdCapabilities?limit=200")["data"]
+    try:
+        have = call("GET", f"/bundleIds/{bundle_pk}/bundleIdCapabilities")["data"]
+    except SystemExit as e:
+        print(f"{ident}: could not read capabilities: {e}")
+        have = []
     if any(c["attributes"].get("capabilityType") == capability for c in have):
         print(f"{ident}: {capability} already enabled")
         return True

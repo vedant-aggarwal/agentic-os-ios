@@ -140,80 +140,163 @@ function Preview({ item, poster }: { item: Item; poster: Src | null }) {
   );
 }
 
+// Times for Schedule are picked in IST (both RealFlow Instagram accounts post on IST).
+const IST_MS = 5.5 * 3600_000;
+const istDay = (ms: number) => new Date(ms + IST_MS).toISOString().slice(0, 10);
+const istMinutes = (ms: number) => {
+  const d = new Date(ms + IST_MS);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoIst = (day: string, minutes: number) => `${day}T${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00+05:30`;
+const hhmm = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  return `${((h + 11) % 12) + 1}:${pad(minutes % 60)} ${h < 12 ? 'AM' : 'PM'}`;
+};
+function nextDays(n: number, nowMs: number) {
+  const today = istDay(nowMs);
+  return Array.from({ length: n }, (_, i) => {
+    const day = istDay(Date.parse(today + 'T12:00:00+05:30') + i * 86400_000);
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(day + 'T12:00:00+05:30').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+    return { day, label };
+  });
+}
+
 function PostCard({ item, onPosted }: { item: Item; onPosted: (i: Item) => void }) {
   const [opts, setOpts] = useState<PostOptions | null>(null);
   const [target, setTarget] = useState<string | null>(null);
-  const [at, setAt] = useState<string>('next');
-  const [busy, setBusy] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [day, setDay] = useState(() => istDay(nowMs));
+  const [minutes, setMinutes] = useState(() => Math.min(23 * 60 + 45, Math.ceil((istMinutes(nowMs) + 30) / 15) * 15));
+  const [busy, setBusy] = useState<'now' | 'schedule' | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Keep "now" fresh for the too-soon check without reading the clock during render.
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     getPostOptions(item.id)
       .then((o) => {
         setOpts(o);
         const t = o.targets.find((x) => x.id === o.defaultTarget) || o.targets[0];
-        if (t) {
-          setTarget(t.id);
-          setAt(t.slots[0] || 'now');
-        }
+        if (t) setTarget(t.id);
       })
       .catch((e) => setError((e as Error).message));
   }, [item.id]);
 
   const t = opts?.targets.find((x) => x.id === target) || null;
+  const realflow = (opts?.targets || []).filter((x) => x.via === 'realflow');
+  const shown = scheduling ? realflow : opts?.targets || [];
 
-  function pick(id: string) {
-    const next = opts?.targets.find((x) => x.id === id);
-    setTarget(id);
-    setAt(next?.slots[0] || 'now');
+  function pickSlot(iso: string) {
+    const ms = Date.parse(iso);
+    setDay(istDay(ms));
+    setMinutes(istMinutes(ms));
   }
 
-  const whenLabel = (v: string) => (v === 'now' ? (t?.via === 'realflow' ? 'In 15 min' : 'Now') : fmt(v));
+  function openSchedule() {
+    setError(null);
+    const rt = t?.via === 'realflow' ? t : realflow[0];
+    if (!rt) {
+      setError('No RealFlow account is set up for scheduling.');
+      return;
+    }
+    setTarget(rt.id);
+    if (rt.slots[0]) pickSlot(rt.slots[0]);
+    setScheduling(true);
+  }
 
-  function confirm() {
+  // Minutes wrap within the chosen day; steps of 15 minutes or an hour.
+  const step = (d: number) => setMinutes((m) => Math.min(23 * 60 + 45, Math.max(0, m + d)));
+  const at = isoIst(day, minutes);
+  const tooSoon = Date.parse(at) < nowMs + 5 * 60_000;
+
+  function confirmNow() {
     if (!t) return;
-    const via = t.via === 'realflow' ? 'RealFlow schedules it' : 'A T3 session posts it with the logged-in browser';
-    Alert.alert('Post this reel?', `${t.label}\n${whenLabel(at)}\n\n${via}.`, [
+    const how = t.via === 'realflow' ? 'RealFlow publishes it in about 3 minutes, after the upload.' : 'A T3 session posts it now with the logged-in browser.';
+    Alert.alert('Post now?', `${t.label}\n\n${how}`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Post', onPress: send },
+      { text: 'Post now', onPress: () => send('now') },
     ]);
   }
 
-  async function send() {
+  function confirmSchedule() {
     if (!t) return;
-    setBusy(true);
+    Alert.alert('Schedule this reel?', `${t.label}\n${fmt(at)} IST\n\nRealFlow publishes it at that time.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Schedule', onPress: () => send('schedule') },
+    ]);
+  }
+
+  async function send(kind: 'now' | 'schedule') {
+    if (!t) return;
+    setBusy(kind);
     setError(null);
     try {
-      const res = await postItem(item.id, t.id, at);
+      const res = await postItem(item.id, t.id, kind === 'now' ? 'now' : at);
       onPosted(res.item);
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
     <Card>
-      <Label>Post</Label>
+      <Label>{scheduling ? 'Schedule with RealFlow' : 'Post'}</Label>
       {item.post?.status === 'failed' && item.post.error ? <ErrorText>Last try failed: {item.post.error}</ErrorText> : null}
       {!opts ? <Muted>Loading accounts…</Muted> : null}
       {opts ? (
         <>
           <Muted>Account</Muted>
           <View style={s.chips}>
-            {opts.targets.map((x) => (
-              <Chip key={x.id} label={x.label} selected={x.id === target} onPress={() => pick(x.id)} />
+            {shown.map((x) => (
+              <Chip key={x.id} label={x.label} selected={x.id === target} onPress={() => setTarget(x.id)} />
             ))}
           </View>
-          <Muted>When</Muted>
-          <View style={s.chips}>
-            {[...(t?.slots || []), 'now'].map((v) => (
-              <Chip key={v} label={whenLabel(v)} selected={v === at} onPress={() => setAt(v)} />
-            ))}
-          </View>
-          {t?.via === 'realflow' && t.id === 'norrita.ai' ? <Muted>norrita.ai: max 4 reels a day; times shown are free slots.</Muted> : null}
-          <Button title="Post" onPress={confirm} busy={busy} disabled={!t} />
+          {scheduling && t ? (
+            <>
+              {t.slots.length ? (
+                <>
+                  <Muted>Free slots</Muted>
+                  <View style={s.chips}>
+                    {t.slots.map((v) => (
+                      <Chip key={v} label={fmt(v)} selected={v === at} onPress={() => pickSlot(v)} />
+                    ))}
+                  </View>
+                </>
+              ) : null}
+              <Muted>Day</Muted>
+              <View style={s.chips}>
+                {nextDays(7, nowMs).map((d) => (
+                  <Chip key={d.day} label={d.label} selected={d.day === day} onPress={() => setDay(d.day)} />
+                ))}
+              </View>
+              <Muted>Time (IST)</Muted>
+              <View style={s.stepper}>
+                <Chip label="−1h" selected={false} onPress={() => step(-60)} />
+                <Chip label="−15m" selected={false} onPress={() => step(-15)} />
+                <Text style={s.time}>{hhmm(minutes)}</Text>
+                <Chip label="+15m" selected={false} onPress={() => step(15)} />
+                <Chip label="+1h" selected={false} onPress={() => step(60)} />
+              </View>
+              {tooSoon ? <Muted>Pick a time at least 5 minutes from now.</Muted> : null}
+              {t.id === 'norrita.ai' ? <Muted>norrita.ai: max 4 reels a day; a 5th is refused unless the item is marked Post today.</Muted> : null}
+              <Button title={`Schedule · ${fmt(at)}`} onPress={confirmSchedule} busy={busy === 'schedule'} disabled={tooSoon} />
+              <Button title="Back" kind="secondary" onPress={() => setScheduling(false)} />
+            </>
+          ) : (
+            <View style={s.row}>
+              <Button title="Post now" onPress={confirmNow} busy={busy === 'now'} disabled={!t} style={s.half} />
+              <Button title="Schedule" kind="secondary" onPress={openSchedule} disabled={!realflow.length} style={s.half} />
+            </View>
+          )}
+          {!scheduling && t && t.via !== 'realflow' ? <Muted>Schedule is for the RealFlow Instagram accounts.</Muted> : null}
         </>
       ) : null}
       {error ? <ErrorText>{error}</ErrorText> : null}
@@ -230,4 +313,8 @@ const s = StyleSheet.create({
   body: { color: c.text, fontSize: 15 },
   link: { color: c.accent, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  time: { color: c.text, fontSize: 20, fontWeight: '700', minWidth: 92, textAlign: 'center' },
+  row: { flexDirection: 'row', gap: 8 },
+  half: { flex: 1 },
 });

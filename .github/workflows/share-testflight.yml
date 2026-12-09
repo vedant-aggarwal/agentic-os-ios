@@ -1,0 +1,142 @@
+# Builds the Share app (com.norrita.share + its share extension) as a Release build with the JS bundle
+# embedded, and uploads it to TestFlight. No dev client and no Metro: the share sheet must work on its own.
+#
+# Signing doesn't use Apple's cloud signing: scripts/ios_signing.py makes a short-lived distribution
+# certificate and one App Store profile per bundle ID (app + extension) for this run, and removes them after.
+# Repo secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8. They reach scripts through env only:
+# this repo is public, so its logs are public. The app's pairing token is never part of the build.
+name: Share TestFlight
+on:
+  push:
+    branches: [share]
+  workflow_dispatch:
+concurrency:
+  group: share-testflight
+  cancel-in-progress: false
+env:
+  BUNDLE_ID: com.norrita.share
+  EXT_BUNDLE_ID: com.norrita.share.ShareExtension
+  EXT_TARGET: ShareExtension
+  APP_GROUP: group.com.norrita.share
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build number
+        run: echo "BUILD_NUMBER=$((100 + ${{ github.run_number }}))" >> $GITHUB_ENV
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          echo "ASC_KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8" >> $GITHUB_ENV
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+      - name: Bundle IDs, App Groups capability, app record
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py prepare
+      - name: Signing certificate and profiles (fails fast on missing Apple account steps)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py setup
+      - name: Xcode 26 or newer
+        run: |
+          major() { xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1; }
+          if [ "$(major)" -lt 26 ]; then
+            pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+            [ -n "$pick" ] || { echo "No Xcode 26 on this runner"; exit 1; }
+            sudo xcode-select -s "$pick/Contents/Developer"
+          fi
+          xcodebuild -version
+      - uses: actions/setup-node@v4
+        with: {node-version: 24, cache: npm}
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Expo prebuild (iOS)
+        run: |
+          IOS_BUILD_NUMBER=$BUILD_NUMBER npx expo prebuild --platform ios --no-install --clean
+          PROJ=$(ls -d ios/*.xcodeproj | grep -v Pods | head -1)
+          NAME=$(basename "$PROJ" .xcodeproj)
+          echo "APP_NAME=$NAME" >> $GITHUB_ENV
+          echo "Project $NAME"
+          test -f "ios/$EXT_TARGET/$EXT_TARGET.entitlements" || { echo "Share extension target missing"; exit 1; }
+      - name: CocoaPods
+        working-directory: ios
+        run: pod install
+      - name: Manual signing on the app and extension targets
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ruby scripts/ios_manual_signing.rb
+          python3 scripts/ios_signing.py entitlements
+      - name: Archive (Release, JS bundle embedded)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace "ios/$APP_NAME.xcworkspace" -scheme "$APP_NAME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Share.xcarchive" \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER COMPILER_INDEX_STORE_ENABLE=NO \
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 && ok=0 || ok=$?
+          grep -E "error:|\*\* ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/archive.log" | sort -u | head -100 || true
+          [ $ok -eq 0 ] || { tail -80 "$RUNNER_TEMP/archive.log"; exit $ok; }
+      - name: Check the archive (JS bundle, extension, app group, no dev launcher)
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP"/Share.xcarchive/Products/Applications/*.app | head -1)
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist"
+          test -s "$APP/main.jsbundle" || { echo "main.jsbundle missing: the app would need Metro"; exit 1; }
+          APPEX=$(ls -d "$APP"/PlugIns/*.appex 2>/dev/null | head -1)
+          [ -n "$APPEX" ] || { echo "Share extension missing from the archive"; exit 1; }
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APPEX/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APPEX/Info.plist"
+          for B in "$APP" "$APPEX"; do
+            codesign -d --entitlements - --xml "$B" 2>/dev/null | grep -q "$APP_GROUP" \
+              || { echo "$(basename "$B") is not signed with $APP_GROUP"; exit 1; }
+          done
+          if find "$APP" -iname '*DevLauncher*' | grep -q .; then echo "Dev launcher found in a Release build"; exit 1; fi
+          echo "Archive OK"
+      - name: Export and upload to App Store Connect
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>$BUNDLE_ID</key><string>$PROFILE_APP</string>
+              <key>$EXT_BUNDLE_ID</key><string>$PROFILE_EXT</string>
+            </dict>
+            <key>uploadSymbols</key><false/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Share.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/out" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Wait for App Store Connect to list the build
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py wait_build
+      - name: Remove the run's certificate and profiles
+        if: ${{ always() }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/ios_signing.py cleanup || true

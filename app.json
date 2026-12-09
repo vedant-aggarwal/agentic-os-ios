@@ -1,22 +1,27 @@
 {
   "expo": {
-    "name": "Content OS",
-    "slug": "content-os",
+    "name": "Share",
+    "slug": "share",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "contentos",
-    "userInterfaceStyle": "light",
+    "scheme": "share",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "bundleIdentifier": "com.norrita.contentos",
+      "bundleIdentifier": "com.norrita.share",
       "buildNumber": "1",
       "supportsTablet": false,
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocalNetworkUsageDescription": "Share sends files straight to your PC when both are on the same Wi-Fi.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true
+        }
       }
     },
     "android": {
-      "package": "com.norrita.contentos"
+      "package": "com.norrita.share"
     },
     "web": {
       "output": "single",
@@ -27,22 +32,28 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#141414",
+          "backgroundColor": "#111111",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 120
         }
       ],
-      "expo-font",
       [
-        "@siteed/audio-studio",
+        "expo-share-intent",
         {
-          "enablePhoneStateHandling": false,
-          "enableNotifications": false,
-          "enableBackgroundAudio": false,
-          "enableDeviceDetection": false,
-          "iosConfig": { "microphoneUsageDescription": "Content OS listens while the mic button is on, so you can speak ideas instead of typing them." }
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1,
+            "NSExtensionActivationSupportsImageWithMaxCount": 10,
+            "NSExtensionActivationSupportsMovieWithMaxCount": 10,
+            "NSExtensionActivationSupportsFileWithMaxCount": 10
+          },
+          "iosAppGroupIdentifier": "group.com.norrita.share",
+          "iosShareExtensionBundleIdentifier": "com.norrita.share.ShareExtension",
+          "androidIntentFilters": ["text/*", "image/*", "video/*", "*/*"]
         }
-      ]
+      ],
+      "./plugins/withShareExtensionName"
     ],
     "experiments": {
       "typedRoutes": false,

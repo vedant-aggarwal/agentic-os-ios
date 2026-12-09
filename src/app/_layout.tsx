@@ -1,36 +1,39 @@
-import { Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold, Figtree_700Bold, useFonts } from '@expo-google-fonts/figtree';
-import { Stack } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Stack, router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { ShareIntentProvider } from 'expo-share-intent';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { warmLive } from '@/lib/live';
-import { C } from '@/theme';
+import { onUnauthorized } from '@/lib/net';
+import { clearToken } from '@/lib/store';
+import { c } from '@/theme';
 
-SplashScreen.preventAutoHideAsync().catch(() => {});
-
-export default function Root() {
-  const [loaded] = useFonts({ Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold, Figtree_700Bold });
-
-  useEffect(() => {
-    if (loaded) SplashScreen.hideAsync().catch(() => {});
-  }, [loaded]);
-  useEffect(() => warmLive(), []); // the AI socket is open before the first request
-
-  if (!loaded) return null;
+export default function RootLayout() {
+  useEffect(
+    () =>
+      onUnauthorized(() => {
+        clearToken().finally(() => router.replace('/pair'));
+      }),
+    [],
+  );
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-    <SafeAreaProvider>
-      <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg } }}>
-        {/* Set here, not inside the screen: changing presentation after the screen mounts makes iOS dismiss and re-present it. */}
-        {/* Transparent so the home grid stays visible behind the Concept Generator sheet, which flies into a tile when done. */}
-        <Stack.Screen name="new" options={{ presentation: 'transparentModal', animation: 'none', contentStyle: { backgroundColor: 'transparent' } }} />
-        <Stack.Screen name="wrapped/[id]" options={{ presentation: 'fullScreenModal', animation: 'fade', contentStyle: { backgroundColor: '#141414' } }} />
-      </Stack>
-    </SafeAreaProvider>
-    </GestureHandlerRootView>
+    <ShareIntentProvider options={{ resetOnBackground: false }}>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: c.bg },
+            headerTintColor: c.text,
+            headerShadowVisible: false,
+            contentStyle: { backgroundColor: c.bg },
+          }}>
+          <Stack.Screen name="index" options={{ title: 'Share' }} />
+          <Stack.Screen name="send" options={{ title: 'Send', presentation: 'card' }} />
+          <Stack.Screen name="pair" options={{ title: 'Pair with PC' }} />
+          <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="item/[id]" options={{ title: 'Item' }} />
+        </Stack>
+      </SafeAreaProvider>
+    </ShareIntentProvider>
   );
 }

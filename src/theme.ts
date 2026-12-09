@@ -1,25 +1,30 @@
-export const C = {
-  bg: '#F2F3F5',
-  card: '#FFFFFF',
-  ink: '#141414',
-  ink2: '#3A3D44',
-  muted: '#5E6169',
-  faint: '#8A8D95',
-  line: '#ECEDF0',
-  empty: '#E6E7EA',
-  missed: '#DDDFE3',
-  dash: '#9A9DA5',
-  yt: '#FF0033',
-  ig: '#D62976',
-  growBg: '#E6F4EC',
-  growInk: '#1C6B43',
+export const c = {
+  bg: '#111111',
+  card: '#1c1c1e',
+  card2: '#2a2a2d',
+  line: '#333336',
+  text: '#f2f2f2',
+  muted: '#8e8e93',
+  accent: '#4f8cff',
+  good: '#34c759',
+  warn: '#ff9f0a',
+  bad: '#ff5c5c',
 };
 
-export const IG_RING = ['#FEDA75', '#FA7E1E', '#D62976', '#962FBF', '#4F5BD5'] as const;
-
-export const F = {
-  r: 'Figtree_400Regular',
-  m: 'Figtree_500Medium',
-  s: 'Figtree_600SemiBold',
-  b: 'Figtree_700Bold',
+export const statusColor: Record<string, string> = {
+  received: c.muted,
+  fetching: c.accent,
+  fetched: c.accent,
+  analyzing: c.accent,
+  idea: c.warn,
+  queued: c.accent,
+  submitted: c.accent,
+  generated: c.accent,
+  edited: c.accent,
+  checked: c.good,
+  scheduled: c.good,
+  saved: c.good,
+  held: c.warn,
+  skipped: c.muted,
+  failed: c.bad,
 };

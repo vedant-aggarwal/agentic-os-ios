@@ -1,17 +1,24 @@
 """App Store signing on a CI Mac without Apple's cloud signing (that needs an Admin API key).
 
-Adapted from the Capacitor app's scripts/ios_signing.py. This app has no extensions yet, so only the app's
-bundle ID gets a profile.
+Share app: two signed targets, the app (BUNDLE_ID) and its share extension (EXT_BUNDLE_ID), which share the
+App Group APP_GROUP.
 
-setup:        make a key + CSR, create an Apple Distribution certificate, make an App Store profile for the app
-              through the App Store Connect API, install both in a temporary keychain, and write PROFILE_APP /
-              PROFILE_NAME / PROFILE_UUID to GITHUB_ENV. Records what the profile grants.
-entitlements: after expo prebuild, keep in the app's .entitlements only what its profile grants.
+prepare:      register both bundle IDs if missing, enable the App Groups capability on both, and check that the
+              App Store Connect app record exists. Problems are recorded, not fatal yet, so `setup` can report
+              everything Vedant has to do in one run.
+setup:        make a key + CSR, create an Apple Distribution certificate, make an App Store profile for each
+              bundle ID through the App Store Connect API, install them in a temporary keychain, and write
+              PROFILE_APP / PROFILE_EXT to GITHUB_ENV. Fails (after making them, so cleanup removes them) when a
+              profile lacks APP_GROUP or `prepare` recorded a problem, with the exact portal steps.
+entitlements: after expo prebuild, keep in each target's .entitlements only what its profile grants.
 wait_build:   wait until App Store Connect lists the uploaded build (BUILD_NUMBER) and print its processing state.
 cleanup:      delete the profile and revoke the certificate made by setup. Builds already uploaded to
               App Store Connect / TestFlight stay valid; Apple re-signs them.
 
-Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH, BUNDLE_ID, RUNNER_TEMP, GITHUB_ENV (setup writes to it), BUILD_NUMBER.
+The App Store Connect API cannot create App Group identifiers or assign a group to a bundle ID; those stay
+manual (see GROUP_STEPS).
+
+Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH, BUNDLE_ID, EXT_BUNDLE_ID, APP_GROUP, EXT_TARGET, RUNNER_TEMP, GITHUB_ENV (setup writes to it), BUILD_NUMBER.
 Run logs of a public repo are public: nothing here prints names, emails or keys.
 """
 import base64, glob, json, os, plistlib, re, subprocess, sys, time, urllib.error, urllib.request, uuid
@@ -21,6 +28,32 @@ import jwt  # PyJWT
 API = "https://api.appstoreconnect.apple.com/v1"
 TMP = os.environ.get("RUNNER_TEMP", "/tmp")
 STATE = os.path.join(TMP, "signing-state.json")
+PROBLEMS = os.path.join(TMP, "signing-problems.json")
+GROUP_KEY = "com.apple.security.application-groups"
+
+
+def targets():
+    """(key, bundle ID, label) for each signed target."""
+    return [("APP", os.environ["BUNDLE_ID"], "Share"), ("EXT", os.environ["EXT_BUNDLE_ID"], "Share Extension")]
+
+
+def problems():
+    return json.load(open(PROBLEMS)) if os.path.exists(PROBLEMS) else []
+
+
+def add_problem(text):
+    p = problems()
+    if text not in p:
+        p.append(text)
+    json.dump(p, open(PROBLEMS, "w"))
+
+
+def group_steps():
+    g, app, ext = os.environ["APP_GROUP"], os.environ["BUNDLE_ID"], os.environ["EXT_BUNDLE_ID"]
+    return (f"App Group {g} is missing or not assigned. In developer.apple.com/account -> Certificates, IDs & Profiles -> "
+            f"Identifiers: (1) filter (top right) App Groups -> + -> App Groups -> Continue -> Description 'Share', "
+            f"Identifier {g} -> Continue -> Register. (2) filter App IDs -> {app} -> tick App Groups -> Configure -> "
+            f"tick {g} -> Continue -> Save -> Confirm. (3) the same for {ext}. Then re-run this workflow.")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -54,10 +87,9 @@ def mask(value):
 
 
 def setup():
-    bundle = os.environ["BUNDLE_ID"]
     key, csr = os.path.join(TMP, "dist.key"), os.path.join(TMP, "dist.csr")
     sh("openssl", "genrsa", "-out", key, "2048")
-    sh("openssl", "req", "-new", "-key", key, "-out", csr, "-subj", "/CN=Content OS CI/C=IN")
+    sh("openssl", "req", "-new", "-key", key, "-out", csr, "-subj", "/CN=Share CI/C=IN")
     csr_text = "".join(l for l in open(csr).read().splitlines() if "CERTIFICATE REQUEST" not in l)
 
     cert = call("POST", "/certificates", {"data": {"type": "certificates",
@@ -90,31 +122,45 @@ def setup():
 
     d = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")
     os.makedirs(d, exist_ok=True)
-    name = f"Content OS CI {int(time.time())}"
-    pk = ensure_bundle(bundle, "Content OS")
-    prof = call("POST", "/profiles", {"data": {"type": "profiles",
-        "attributes": {"name": name, "profileType": "IOS_APP_STORE"},
-        "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": pk}},
-                          "certificates": {"data": [{"type": "certificates", "id": cert["id"]}]}}}})["data"]
-    state["profiles"].append(prof["id"])
-    json.dump(state, open(STATE, "w"))
-    uid = prof["attributes"]["uuid"]
-    path = os.path.join(d, f"{uid}.mobileprovision")
-    open(path, "wb").write(base64.b64decode(prof["attributes"]["profileContent"]))
-    state["granted"]["APP"] = granted(path)
-    json.dump(state, open(STATE, "w"))
-    print(f"  APP grants: {', '.join(state['granted']['APP'])}")
-    print(f"Profile '{name}' ({uid}) for {bundle}")
+    stamp = int(time.time())
+    group = os.environ["APP_GROUP"]
+    env_lines = []
+    for key, ident, label in targets():
+        name = f"Share CI {key} {stamp}"
+        pk = ensure_bundle(ident, label)
+        prof = call("POST", "/profiles", {"data": {"type": "profiles",
+            "attributes": {"name": name, "profileType": "IOS_APP_STORE"},
+            "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": pk}},
+                              "certificates": {"data": [{"type": "certificates", "id": cert["id"]}]}}}})["data"]
+        state["profiles"].append(prof["id"])
+        json.dump(state, open(STATE, "w"))
+        uid = prof["attributes"]["uuid"]
+        path = os.path.join(d, f"{uid}.mobileprovision")
+        open(path, "wb").write(base64.b64decode(prof["attributes"]["profileContent"]))
+        ents = profile_entitlements(path)
+        state["granted"][key] = sorted(ents.keys())
+        json.dump(state, open(STATE, "w"))
+        groups = ents.get(GROUP_KEY) or []
+        print(f"  {key} ({ident}) grants: {', '.join(state['granted'][key])}; app groups: {', '.join(groups) or 'none'}")
+        if group not in groups:
+            add_problem(group_steps())
+        env_lines.append(f"PROFILE_{key}={name}\n")
+        print(f"Profile '{name}' ({uid}) for {ident}")
 
     with open(os.environ["GITHUB_ENV"], "a") as env:
-        env.write(f"PROFILE_APP={name}\nPROFILE_NAME={name}\nPROFILE_UUID={uid}\n")
-    print(f"Signing ready: certificate {cert['id']}, 1 profile")
+        env.writelines(env_lines)
+    found = problems()
+    if found:
+        print("::error::Signing can't finish until these Apple account steps are done:")
+        for i, text in enumerate(found, 1):
+            print(f"::error::{i}. {text}")
+        raise SystemExit(1)
+    print(f"Signing ready: certificate {cert['id']}, {len(env_lines)} profiles")
 
 
-def granted(profile_path):
-    """The entitlement keys a provisioning profile allows (decoded with the system's CMS tool)."""
+def profile_entitlements(profile_path):
     raw = subprocess.run(["security", "cms", "-D", "-i", profile_path], check=True, capture_output=True).stdout
-    return sorted(plistlib.loads(raw).get("Entitlements", {}).keys())
+    return plistlib.loads(raw).get("Entitlements", {})
 
 
 def keep(requested, allowed):
@@ -130,24 +176,66 @@ def keep(requested, allowed):
 
 
 def entitlements():
-    """After expo prebuild: the app's entitlements, cut to what its profile grants."""
+    """After expo prebuild: each target's entitlements, cut to what its own profile grants."""
     if not os.path.exists(STATE):
         print("No signing state: entitlements left as they are.")
         return
-    allowed = json.load(open(STATE)).get("granted", {}).get("APP", [])
+    granted_by = json.load(open(STATE)).get("granted", {})
+    ext_dir = os.environ.get("EXT_TARGET", "ShareExtension")
     files = [p for p in glob.glob(os.path.join(ROOT, "ios", "*", "*.entitlements")) if "/Pods/" not in p]
     if not files:
         print("No .entitlements file in ios/: nothing to trim.")
     for path in files:
+        which = "EXT" if os.path.basename(os.path.dirname(path)) == ext_dir else "APP"
         with open(path, "rb") as f:
             requested = plistlib.load(f)
-        kept, dropped = keep(requested, allowed)
+        kept, dropped = keep(requested, granted_by.get(which, []))
         with open(path, "wb") as f:
             plistlib.dump(kept, f)
-        line = f"{os.path.relpath(path, ROOT)}: keeps {', '.join(sorted(kept)) or 'nothing'}"
+        line = f"{os.path.relpath(path, ROOT)} ({which}): keeps {', '.join(sorted(kept)) or 'nothing'}"
         if dropped:
             line += f"; drops {', '.join(dropped)} (not in the profile)"
         print(line)
+        if GROUP_KEY in dropped:
+            raise SystemExit(f"{path} lost {GROUP_KEY}: the share extension could not hand items to the app.")
+
+
+def ensure_capability(bundle_pk, ident, capability):
+    """Enable a capability on a bundle ID (no-op when already on). Returns False when the API refuses."""
+    have = call("GET", f"/bundleIds/{bundle_pk}/bundleIdCapabilities?limit=200")["data"]
+    if any(c["attributes"].get("capabilityType") == capability for c in have):
+        print(f"{ident}: {capability} already enabled")
+        return True
+    try:
+        call("POST", "/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities",
+            "attributes": {"capabilityType": capability},
+            "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_pk}}}}})
+        print(f"{ident}: enabled {capability}")
+        return True
+    except SystemExit as e:
+        print(f"{ident}: could not enable {capability}: {e}")
+        return False
+
+
+def prepare():
+    """Register bundle IDs, enable App Groups on both, check the app record. Records problems for setup."""
+    if os.path.exists(PROBLEMS):
+        os.remove(PROBLEMS)
+    for key, ident, label in targets():
+        pk = ensure_bundle(ident, label)
+        if not ensure_capability(pk, ident, "APP_GROUPS"):
+            add_problem(f"Enable App Groups on {ident}: developer.apple.com/account -> Certificates, IDs & Profiles -> "
+                        f"Identifiers -> {ident} -> tick App Groups -> Save.")
+    bundle = os.environ["BUNDLE_ID"]
+    if not call("GET", f"/apps?filter[bundleId]={bundle}")["data"]:
+        add_problem(f"No App Store Connect app for {bundle}. appstoreconnect.apple.com -> Apps -> + -> New App -> "
+                    f"Platforms iOS, Name 'Norrita Share' (App Store names are unique; the home screen still shows "
+                    f"'Share'), Primary Language English (U.S.), Bundle ID {bundle}, SKU norrita-share, "
+                    f"User Access Full Access -> Create.")
+    else:
+        print(f"App Store Connect app found for {bundle}")
+    for text in problems():
+        print(f"::warning::{text}")
 
 
 def ensure_bundle(ident, label):
@@ -213,4 +301,4 @@ def cleanup():
 
 
 if __name__ == "__main__":
-    {"setup": setup, "check_app": check_app, "entitlements": entitlements, "wait_build": wait_build, "cleanup": cleanup}[sys.argv[1]]()
+    {"prepare": prepare, "setup": setup, "check_app": check_app, "entitlements": entitlements, "wait_build": wait_build, "cleanup": cleanup}[sys.argv[1]]()

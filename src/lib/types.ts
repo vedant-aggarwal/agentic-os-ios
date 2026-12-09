@@ -15,14 +15,41 @@ export type Target = {
   processOptions?: ProcessOption[];
 };
 
-export type Settings = { sendToPc: boolean };
+export type Settings = { sendToPc: boolean; dailyCapInr?: number; spentTodayInr?: number; inrPerCredit?: number | null };
 
 export type TargetsResponse = { targets: Target[]; settings: Settings };
 
 export type ItemStatus =
   | 'received' | 'fetching' | 'fetched' | 'analyzing' | 'idea'
   | 'queued' | 'submitted' | 'generated' | 'edited' | 'checked'
-  | 'scheduled' | 'held' | 'skipped' | 'saved' | 'failed';
+  | 'scheduled' | 'held' | 'skipped' | 'saved' | 'failed'
+  | 'processing' | 'ready' | 'posting' | 'posted';
+
+export type Session = {
+  purpose: 'make' | 'post';
+  status: string;
+  link: string | null;
+  paidBudgetInr: number;
+  startedAt: string;
+  endedAt: string | null;
+};
+
+export type PostState = { status: string; target?: string; at?: string | null; url?: string | null; error?: string; postId?: string };
+
+export type Estimate = {
+  paid: 'yes' | 'maybe' | 'unlikely';
+  credits: number | null;
+  inr: number | null;
+  inrPerCredit: number | null;
+  capInr: number;
+  spentTodayInr: number;
+  remainingInr: number;
+  paidAllowed: boolean;
+  note: string;
+};
+
+export type PostTarget = { id: string; label: string; platform: string; via: 'realflow' | 'browser'; slots: string[]; timezone: string };
+export type PostOptions = { defaultTarget: string | null; targets: PostTarget[] };
 
 export type Idea = {
   name: string;
@@ -48,8 +75,13 @@ export type Item = {
   idea: Idea | null;
   hold: string | null;
   scheduledAt: string | null;
+  kind?: 'link' | 'file' | 'image';
+  session?: Session | null;
+  result?: { title: string | null; caption: string | null; readyAt: string } | null;
+  post?: PostState | null;
   hasSheet: boolean;
   hasVideo: boolean;
+  hasPoster?: boolean;
   error: string | null;
   createdAt: string;
   updatedAt: string;

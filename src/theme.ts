@@ -27,4 +27,8 @@ export const statusColor: Record<string, string> = {
   held: c.warn,
   skipped: c.muted,
   failed: c.bad,
+  processing: c.accent,
+  ready: c.good,
+  posting: c.accent,
+  posted: c.good,
 };

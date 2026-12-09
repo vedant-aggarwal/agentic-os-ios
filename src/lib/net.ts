@@ -1,7 +1,7 @@
 // Reaching the PC: the saved LAN address first (GET /health within 1.5 s), else the remote tunnel.
 import Constants from 'expo-constants';
 import * as store from './store';
-import type { Health, Item, Settings, TargetsResponse } from './types';
+import type { Estimate, Health, Item, PostOptions, Settings, TargetsResponse } from './types';
 
 export const LAN_PORT = 4890;
 const HEALTH_TIMEOUT_MS = 1500;
@@ -180,7 +180,22 @@ export const itemAction = (id: string, action: 'start' | 'skip' | 'post-today') 
   request<{ item: Item } | null>(`/items/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
 
 export const getSettings = () => request<Settings>('/settings');
-export const saveSettings = (s: Settings) => request<Settings>('/settings', { json: s });
+export const saveSettings = (s: Partial<Settings>) => request<Settings>('/settings', { json: s });
+
+// ---- Process now / Post (a T3 Code session on the PC makes the reel; nothing posts until Post)
+const enc = encodeURIComponent;
+export const getEstimate = (id: string) => request<{ estimate: Estimate }>(`/items/${enc(id)}/estimate`);
+export const processItem = (id: string, paid: boolean) =>
+  request<{ item: Item; budgetInr: number; link: string | null }>(`/items/${enc(id)}/process`, { json: { paid }, timeout: 150_000 });
+export const getPostOptions = (id: string) => request<PostOptions>(`/items/${enc(id)}/post-options`);
+export const postItem = (id: string, target: string, at: string) =>
+  request<{ item: Item }>(`/items/${enc(id)}/post`, { json: { target, at }, timeout: 150_000 });
+
+/** A one-hour signed link to the finished reel that Safari can play (the token stays in the app). */
+export async function playUrl(id: string) {
+  const [r, res] = await Promise.all([resolveRoute(), request<{ path: string }>(`/items/${enc(id)}/play-url`)]);
+  return r.base + res.path;
+}
 
 /** Image source for an authenticated media route (expo-image sends the headers). */
 export async function authedSource(path: string) {

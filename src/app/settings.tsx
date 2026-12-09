@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card, ErrorText, Label, Muted, ToggleRow } from '@/components/ui';
+import { Button, Card, ErrorText, Field, Label, Muted, ToggleRow } from '@/components/ui';
 import { currentRoute, fetchTargets, getSettings, learnLan, resolveRoute, saveSettings, type Route } from '@/lib/net';
 import * as store from '@/lib/store';
 import { c } from '@/theme';
@@ -12,6 +12,10 @@ export default function Settings() {
   const [remote, setRemote] = useState('');
   const [route, setRoute] = useState<Route | null>(currentRoute());
   const [busy, setBusy] = useState(false);
+  const [cap, setCap] = useState('0');
+  const [capSaved, setCapSaved] = useState<number | null>(null);
+  const [spent, setSpent] = useState<number | null>(null);
+  const [capBusy, setCapBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -23,6 +27,9 @@ export default function Settings() {
     try {
       const sres = await getSettings();
       setSendToPc(sres.sendToPc && !hidden);
+      setCap(String(sres.dailyCapInr ?? 0));
+      setCapSaved(sres.dailyCapInr ?? 0);
+      setSpent(sres.spentTodayInr ?? null);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -47,6 +54,26 @@ export default function Settings() {
       setError(`Hidden on this phone; the PC was not updated: ${(e as Error).message}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveCap() {
+    const n = Math.round(Number(cap.replace(/[^0-9.]/g, '')));
+    if (!Number.isFinite(n) || n < 0) {
+      setError('Enter a rupee amount, 0 or more.');
+      return;
+    }
+    setCapBusy(true);
+    try {
+      const res = await saveSettings({ dailyCapInr: n });
+      setCap(String(res.dailyCapInr ?? n));
+      setCapSaved(res.dailyCapInr ?? n);
+      setSpent(res.spentTodayInr ?? null);
+      setError(null);
+    } catch (e) {
+      setError(`Cap not saved: ${(e as Error).message}`);
+    } finally {
+      setCapBusy(false);
     }
   }
 
@@ -86,6 +113,17 @@ export default function Settings() {
           onChange={toggle}
           disabled={busy}
         />
+      </Card>
+      <Card>
+        <Label>Daily paid limit (Rs)</Label>
+        <Muted>
+          Process now may use paid tools (Higgsfield, ElevenLabs) up to this much a day. 0 keeps paid generation off; sessions use free tools only.
+        </Muted>
+        <Field value={cap} onChangeText={setCap} keyboardType="number-pad" placeholder="0" />
+        <Muted>
+          Saved: Rs {capSaved ?? '…'}{spent != null ? ` · spent today: Rs ${spent}` : ''}
+        </Muted>
+        <Button title="Save limit" kind="secondary" onPress={saveCap} busy={capBusy} disabled={String(capSaved) === cap.trim()} />
       </Card>
       <Card>
         <Label>Connection</Label>
